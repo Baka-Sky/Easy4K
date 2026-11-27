@@ -758,7 +758,7 @@ public partial class MainViewModel : ObservableObject
     public bool TensorRtAvailable => true;
 
     public string TensorRtHint =>
-        "开启后 PyTorch 轨补帧会尝试用 torch-tensorrt 编译模型；首次编译较慢，未安装 torch-tensorrt 或编译失败会自动回退普通推理，不影响出片。";
+        "开启后会在流水线第一步用 torch-tensorrt 编译模型；缺少 python-torch / torch-tensorrt 时启动自检不通过；编译失败会直接停止本次处理（不回退普通推理）。";
 
     /// <summary>使用 CPU 处理所有模型（超分/补帧 NCNN -g -1），速度慢</summary>
     [ObservableProperty]

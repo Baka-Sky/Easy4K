@@ -35,4 +35,12 @@ public static class VfiTorchCommandBuilder
              + $"--input \"{inputDir}\" --output \"{outputDir}\" "
              + $"--frames {totalFrames} --scale {scale.ToString("0.###", CultureInfo.InvariantCulture)}{sc}{th}{half}{trt}";
     }
+
+    /// <summary>流水线第一步的 TensorRT 编译验证命令（只编译、不读帧）。
+    /// 缺少 torch-tensorrt 或编译失败会以非零退出，由编排层直接停止本次处理。</summary>
+    public static string BuildCompile(string scriptPath, string driverKey, bool fp16)
+    {
+        var half = fp16 ? " --fp16" : "";
+        return $"-X utf8 \"{scriptPath}\" --model {driverKey} --compile-only --tensorrt{half}";
+    }
 }

@@ -96,7 +96,8 @@ public sealed partial class MainPage : Page
         // 显卡拦截的兜底：配置里存的是 PyTorch 轨模型（依赖 CUDA / cupy，只有 N 卡能跑）但本机不可用
         // （A 卡 / 核显 / 没装 python-torch），启动时直接退回 NCNN-RIFE，否则还原出来的选择一跑就崩。
         // 下拉框的事件此时被抑制，走不到 OnIfEngineSelectionChanged 里的那层拦截，所以这里单独判一次。
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable)
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable
+            && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
             ifFamily = 0;
         // DLSS 补帧需要 NVIDIA RTX + NVEncC：配置里残留 DLSS 族时退回 NCNN
         if (EnforceGpuGating && VfiCatalog.IsDlssFamily(ifFamily) && !Vm.DlssAvailable)
@@ -152,7 +153,8 @@ public sealed partial class MainPage : Page
         var idx = IfEngineCombo.SelectedIndex;
         if (idx < 0) return;
         // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(idx) && !Vm.VfiTorchUsable)
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(idx) && !Vm.VfiTorchUsable
+            && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
         {
             await WarnTorchEngineNeedsNvidiaAsync();
             return;
@@ -334,7 +336,8 @@ public sealed partial class MainPage : Page
         var m = IfModelCombo.SelectedItem is string s ? s : "";
         // 兜底：PyTorch 轨版本（RIFE / DRBA / GMFSS / GIMM-VFI）依赖 CUDA/cupy，只有 NVIDIA 能跑。
         // 正常情况下「种类」那一级已经拦过，这里是防止别处直接改选中值绕过。
-        if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable)
+        if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable
+            && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
         {
             _ = WarnTorchModelNeedsNvidiaAsync(m);
             return;

@@ -146,6 +146,9 @@ public sealed class ProcessingOrchestrator
         var st = PreparePipeline(ctx);
         if (st is null) return null;
 
+        // ============ 阶段0：TensorRT 编译（流水线第一步；缺少组件或编译失败直接停止） ============
+        if (!await TensorRtCompileStageAsync(st, ct)) return null;
+
         // 转场检测（PySceneDetect）：只勾了补帧才需要；结果在合并阶段用于"转场处不插值"。
         // 放在最前面（马上就能看到进度），但拆帧若会重跑，先作废旧切点，避免"复用旧结果配新帧"。
         if (ctx.Options.Interpolation && ctx.Settings.SceneGuardEnabled)
@@ -312,6 +315,76 @@ public sealed class ProcessingOrchestrator
 
         st.InputDirForIf = st.SrAtFrameLevel ? st.SrFrames : st.InputFrames;
         return st;
+    }
+
+    /// <summary>
+    /// 阶段0 TensorRT 编译：勾选「使用 TensorRT 加速」且补帧走 PyTorch 轨时，
+    /// 在拆帧之前先用 vfi_driver --compile-only 编译模型。
+    /// 缺少 python-torch / torch-tensorrt 或编译失败 → 直接停止本次处理（不回退普通推理）。
+    /// </summary>
+    private async Task<bool> TensorRtCompileStageAsync(PipelineState st, CancellationToken ct)
+    {
+        var ctx = st.Ctx;
+        if (!ctx.Settings.UseTensorRt) return true;
+        // 只有 PyTorch 轨补帧会用到 TensorRT（ncnn-RIFE / DLSS 不适用）
+        if (!ctx.Options.Interpolation || ctx.IfDriverKey.Length == 0 || VfiCatalog.IsDlssModel(ctx.IfModel))
+        {
+            _logger.Info("TensorRT：当前补帧模型不使用 PyTorch 轨，跳过编译");
+            return true;
+        }
+        if (!ctx.Tools.VfiTorchReady)
+        {
+            Fail("TensorRT：缺少 Tools\\python-torch\\python.exe 或 Tools\\FrameInterp\\vfi_driver.py，无法编译");
+            return false;
+        }
+
+        var args = VfiTorchCommandBuilder.BuildCompile(ctx.Tools.VfiDriverScript, ctx.IfDriverKey,
+            ctx.Settings.LowerQualityForVram);
+        _logger.Info($"TensorRT 编译开始（流水线第一步）: {ctx.IfModel}");
+        _logger.Command($"python-torch {args}");
+
+        // 编译期间 Python 可能长时间没有输出，用定时进度推动界面（0→95%，完成后 100%）
+        using var progressCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var progressTask = Task.Run(async () =>
+        {
+            var pct = 0.0;
+            while (!progressCts.IsCancellationRequested)
+            {
+                ProgressChanged?.Invoke(new ProcessProgress
+                {
+                    Stage = ProcessStage.Interpolating,
+                    StageText = "TensorRT 编译中",
+                    Current = (long)Math.Round(pct),
+                    Total = 100,
+                    PercentDisplay = true
+                });
+                pct = Math.Min(95, pct + 1.5);
+                try { await Task.Delay(400, progressCts.Token); } catch { break; }
+            }
+        }, ct);
+
+        var exit = await RunStageWithProgress(ProcessStage.Interpolating, "TensorRT 编译中", 100,
+            ctx.Tools.TorchPythonExe, args, _ => null, null, ct, percentDisplay: true);
+
+        progressCts.Cancel();
+        try { await progressTask; } catch { }
+
+        if (exit != 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            Fail("TensorRT 编译失败，已停止本次处理（不会回退普通推理；请安装 torch-tensorrt 或关闭该选项）");
+            return false;
+        }
+        ProgressChanged?.Invoke(new ProcessProgress
+        {
+            Stage = ProcessStage.Interpolating,
+            StageText = "TensorRT 编译完成",
+            Current = 100,
+            Total = 100,
+            PercentDisplay = true
+        });
+        _logger.Success("TensorRT 编译完成");
+        return true;
     }
 
     /// <summary>阶段2 拆帧：外部帧文件夹优先；否则按「拆帧」开关执行。

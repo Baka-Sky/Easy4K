@@ -343,8 +343,8 @@ def imwrite(path, img):
 def parse_args():
     p = argparse.ArgumentParser(description="Easy4K PyTorch 轨补帧驱动")
     p.add_argument("--model", required=True, choices=sorted(MODELS))
-    p.add_argument("--input", required=True, help="输入帧目录")
-    p.add_argument("--output", required=True, help="输出帧目录")
+    p.add_argument("--input", required=False, default="", help="输入帧目录（--compile-only 时可省略）")
+    p.add_argument("--output", required=False, default="", help="输出帧目录（--compile-only 时可省略）")
     p.add_argument("--mult", type=int, default=2, help="补帧倍率（与 --frames 二选一）")
     p.add_argument("--frames", type=int, default=0, help="目标总帧数；给定时优先于 --mult")
     p.add_argument("--scale", type=float, default=1.0, help="光流缩放，1080P 用 1.0，4K 用 0.5")
@@ -353,7 +353,8 @@ def parse_args():
     p.add_argument("--no-drba", action="store_true", help="DRBA 族退回普通两帧插值")
     p.add_argument("--threads", type=int, default=0, help="CPU 线程数（对应界面「处理线程」；0 = 不限）")
     p.add_argument("--fp16", action="store_true", help="半精度推理以降低显存占用（对应「降低部分画质」）")
-    p.add_argument("--tensorrt", action="store_true", help="用 torch-tensorrt 编译模型加速（首次较慢；不可用时自动回退）")
+    p.add_argument("--tensorrt", action="store_true", help="用 torch-tensorrt 编译模型加速（缺少组件或编译失败直接报错）")
+    p.add_argument("--compile-only", action="store_true", help="只做 TensorRT 编译验证，不处理帧（流水线第一步）")
     return p.parse_args()
 
 
@@ -394,33 +395,43 @@ def wrap_fp16(model):
     return model
 
 
-def try_tensorrt(adapter):
-    """尽量把适配器里的 nn.Module 用 torch-tensorrt 编译；任一步失败就整体回退普通推理。"""
+def compile_tensorrt(adapter):
+    """用 torch-tensorrt 编译适配器里的 nn.Module；缺少组件或编译失败直接抛错（流水线第一步，失败即停止）。"""
+    log("进度 5%：检查 torch-tensorrt")
     try:
         import torch_tensorrt  # noqa: F401
     except Exception as e:
-        log(f"TensorRT 不可用（未安装 torch-tensorrt），回退普通推理：{e!r}")
-        return adapter
+        raise RuntimeError(f"未安装 torch-tensorrt：{e!r}")
 
-    originals = {}
-    try:
-        for name, obj in list(vars(adapter).items()):
-            if isinstance(obj, torch.nn.Module):
-                originals[name] = obj
-                setattr(adapter, name, torch.compile(obj, backend="tensorrt", dynamic=False))
-        if not originals:
-            log("TensorRT：适配器里没有可直接编译的 nn.Module，保持普通推理")
-        else:
-            log(f"TensorRT：已编译 {len(originals)} 个模块（首次运行会较慢）")
-    except Exception as e:
-        for name, obj in originals.items():
-            setattr(adapter, name, obj)
-        log(f"TensorRT 编译失败，已回退普通推理：{e!r}")
+    modules = [(name, obj) for name, obj in vars(adapter).items() if isinstance(obj, torch.nn.Module)]
+    if not modules:
+        raise RuntimeError("适配器里没有可编译的 nn.Module，无法启用 TensorRT")
+
+    log(f"进度 25%：开始编译 {len(modules)} 个模块（首次可能较慢）")
+    for i, (name, obj) in enumerate(modules):
+        log(f"进度 {30 + int(60 * (i + 1) / len(modules))}%：编译模块 {name}")
+        setattr(adapter, name, torch.compile(obj, backend="tensorrt", dynamic=False))
+    log("进度 100%：TensorRT 编译完成")
     return adapter
 
 
 def main():
     a = parse_args()
+    apply_threads(a.threads)
+
+    # 流水线第一步：只编译 TensorRT（不读帧），缺少组件/编译失败直接非零退出
+    if a.compile_only:
+        log(f"TensorRT 编译验证：模型 {a.model} / 设备 {DEVICE}")
+        model = load_model(a.model, a.scale)
+        if a.fp16 and DEVICE.type == "cuda":
+            model = wrap_fp16(model)
+        compile_tensorrt(model)
+        log("TensorRT 编译验证通过")
+        return
+
+    if not a.input or not a.output:
+        raise RuntimeError("缺少 --input / --output（仅 --compile-only 可省略）")
+
     files = list_frames(a.input)
     n = len(files)
     if n < 2:
@@ -430,7 +441,6 @@ def main():
     total = a.frames if a.frames > 0 else n * a.mult
     if total <= 0:
         raise RuntimeError("目标总帧数不合法")
-    apply_threads(a.threads)
     log(f"模型 {a.model} / 输入 {n} 帧 → 输出 {total} 帧 / 设备 {DEVICE} / 光流缩放 {a.scale}"
         + (f" / 线程 {a.threads}" if a.threads > 0 else "")
         + (f" / {'FP16 降低画质' if a.fp16 else 'FP32'}" if DEVICE.type == "cuda" else ""))
@@ -439,7 +449,7 @@ def main():
     if a.fp16 and DEVICE.type == "cuda":
         model = wrap_fp16(model)
     if a.tensorrt:
-        model = try_tensorrt(model)
+        model = compile_tensorrt(model)
     pad = getattr(model, "pad_size", 64)
     use_drba = (a.model in DRBA_KEYS) and (not a.no_drba)
 

@@ -196,7 +196,7 @@ public partial class App : Application
         // 普通启动（非自测 / 自动测试 / 远程 / 孤儿）：先显示启动画面，检查必要组件后再进主界面
         if (!selftestCli && !autoTestCli && !remoteCli && orphanTask is null)
         {
-            StartWithSplash(tools);
+            StartWithSplash(tools, app);
             return;
         }
 
@@ -260,7 +260,7 @@ public partial class App : Application
 
     /// <summary>显示启动画面并检查必要文件/模型：齐全 → 进主界面；缺失 → 主界面弹出警告。
     /// 检测很快时也至少停留 2 秒，避免"闪一下"。</summary>
-    private async void StartWithSplash(ToolPaths tools)
+    private async void StartWithSplash(ToolPaths tools, AppSettings app)
     {
         SplashWindow? splash = null;
         try
@@ -273,7 +273,7 @@ public partial class App : Application
             File.AppendAllText(CrashLogPath,
                 $"[Startup @ {DateTime.Now:yyyy-MM-dd HH:mm:ss}] ToolsRoot={tools.ToolsRoot} " +
                 $"FFmpeg={tools.FFmpegExe}({tools.FFmpegExists}) FFprobe={tools.FFprobeExe}({tools.FFprobeExists})\n");
-            var problem = await Task.Run(() => CheckStartupAssets(tools));
+            var problem = await Task.Run(() => CheckStartupAssets(tools, app));
 
             if (problem is not null)
             {
@@ -299,7 +299,7 @@ public partial class App : Application
     }
 
     /// <summary>启动前检查必要组件与模型：齐全返回 null，否则返回缺失说明。</summary>
-    private static string? CheckStartupAssets(ToolPaths tools)
+    private static string? CheckStartupAssets(ToolPaths tools, AppSettings app)
     {
         var missing = new List<string>();
 
@@ -307,6 +307,26 @@ public partial class App : Application
         if (!tools.FFprobeExists) missing.Add($"FFprobe（找不到 {tools.FFprobeExe}）");
         if (!tools.RealEsrganExists) missing.Add("Real-ESRGAN 超分引擎");
         if (!tools.RifeExists) missing.Add("RIFE 补帧引擎");
+
+        // TensorRT 开启后必须能在 python-torch 里导入 torch-tensorrt；缺文件/缺包都不通过自检
+        if (app.UseTensorRt)
+        {
+            if (!File.Exists(tools.TorchPythonExe))
+                missing.Add($"TensorRT：缺少 {tools.TorchPythonExe}");
+            else if (!File.Exists(tools.VfiDriverScript))
+                missing.Add($"TensorRT：缺少 {tools.VfiDriverScript}");
+            else if (!IsPythonModuleInstalled(tools, "torch"))
+                missing.Add("TensorRT：Tools\\python-torch 中缺少 torch");
+            else if (!IsPythonModuleInstalled(tools, "tensorrt"))
+                missing.Add("TensorRT：Tools\\python-torch 中缺少 TensorRT 运行库（tensorrt）");
+            else
+            {
+                var trtError = GetPythonModuleImportError(tools, "torch_tensorrt");
+                if (trtError is not null)
+                    missing.Add($"TensorRT：torch_tensorrt 导入失败：{trtError}");
+            }
+        }
+
         // 全部超分模型（模型 × 倍率）、全部补帧模型（含常用白名单）、SFDP 两个去重模型：
         // 缺任何一个都直接阻止进入，并逐项列出缺失的具体模型。
         missing.AddRange(EnvironmentDetector.MissingRequiredModels(tools));
@@ -316,6 +336,40 @@ public partial class App : Application
         return "检测到以下必需文件/模型缺失（缺一个都无法启动）：\n\n"
              + string.Join("\n", missing.Select(m => "· " + m))
              + "\n\n请补齐 Tools 目录后重新启动 Easy4K。";
+    }
+
+    /// <summary>探测 python-torch 里是否安装了指定模块（自检用；最长等 30 秒）。</summary>
+    private static bool IsPythonModuleInstalled(ToolPaths tools, string module)
+        => GetPythonModuleImportError(tools, module) is null;
+
+    /// <summary>尝试 import 指定模块；成功返回 null，失败返回最后一行错误（用于自检明确展示缺少什么）。</summary>
+    private static string? GetPythonModuleImportError(ToolPaths tools, string module)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = tools.TorchPythonExe,
+                Arguments = $"-c \"import {module}\"",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            using var p = Process.Start(psi);
+            if (p is null) return "无法启动 python";
+            p.StandardOutput.ReadToEnd();
+            var err = p.StandardError.ReadToEnd();
+            if (!p.WaitForExit(30000)) return "导入超时";
+            if (p.ExitCode == 0) return null;
+            var last = err.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                          .LastOrDefault()?.Trim();
+            return string.IsNullOrEmpty(last) ? $"退出码 {p.ExitCode}" : last;
+        }
+        catch (Exception ex)
+        {
+            return ex.Message;
+        }
     }
 
     /// <summary>API 自动测试父进程：逐例拉起 --api-case 子进程（跑完关闭再启动下一例），最后写桌面报告并退出。</summary>
