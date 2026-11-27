@@ -69,6 +69,10 @@ public partial class App : Application
 
     private void LaunchInternal()
     {
+        // 测试开关：--force-dlss 允许在 A 卡上走 DLSS 流程，验证命令构造与真实失败信息
+        ProcessingOrchestrator.ForceDlssForTesting = Environment.GetCommandLineArgs()
+            .Any(a => a.Equals("--force-dlss", StringComparison.OrdinalIgnoreCase));
+
         // 装配服务链
         var settingsSvc = new SettingsService();
 

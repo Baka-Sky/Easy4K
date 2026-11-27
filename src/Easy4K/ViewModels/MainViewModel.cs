@@ -137,6 +137,9 @@ public partial class MainViewModel : ObservableObject
         // 界面缩放档位：直接写字段（不触发 setter），窗口创建后再由 MainWindow 读取应用
         _uiZoomIndex = IndexForZoom(app.UiZoom);
 
+        // 显卡信息先就绪：下面刷新模型列表要用到 DLSS 可用性（NVIDIA RTX / --force-dlss）
+        _gpu = _env.Gpu;
+
         // 「算法」下拉框要对齐到配置里保存的模型，否则启动后算法显示 Real-ESRGAN、模型却是别的引擎的
         _srEngineIndex = SrCatalog.FamilyIndexOf(_srModel);
         // 保存的倍率可能不被这个算法支持（如 RealSR 只有 4x）→ 先夹到合法档位再建列表
@@ -146,7 +149,6 @@ public partial class MainViewModel : ObservableObject
         RefreshSrModels();
         RefreshSfImageModels();
 
-        _gpu = _env.Gpu;
         // HDR 可用：NVIDIA RTX 走 NVEncC 的 NGX TrueHDR；其它显卡有 AI 模型时走 HDRTVNet++ 重建
         _isHdrEnabled = (_gpu.SupportsHdr && Tools.NvEncExists) || Tools.HdrAiExists;
         if (!_isHdrEnabled)
@@ -2502,6 +2504,12 @@ public partial class MainViewModel : ObservableObject
         SrModels.Clear();
         foreach (var m in SrCatalog.ModelsFor(SrEngineIndex, SrScale))
         {
+            // DLSS 没有 ncnn 引擎/模型文件：可用时（NVIDIA RTX 或 --force-dlss）直接列出
+            if (SrCatalog.IsDlss(m))
+            {
+                if (DlssAvailable) SrModels.Add(m);
+                continue;
+            }
             var exe = SrCommandBuilder.ExeFor(Tools, m);
             if (!string.IsNullOrEmpty(exe) && File.Exists(exe)) SrModels.Add(m);
         }
@@ -2560,8 +2568,10 @@ public partial class MainViewModel : ObservableObject
     /// <summary>PyTorch 轨补帧能否真正使用：工具就绪 + 必须是 NVIDIA 显卡（依赖 cupy/CUDA）</summary>
     public bool VfiTorchUsable => Tools.VfiTorchReady && _gpu?.IsNvidia == true;
 
-    /// <summary>DLSS 超分 / DLSS 补帧能否使用：NVEncC 已部署 + NVIDIA RTX（NGX 能力）</summary>
-    public bool DlssAvailable => Tools.NvEncExists && Gpu.SupportsHdr;
+    /// <summary>DLSS 超分 / DLSS 补帧能否使用：NVEncC 已部署 + NVIDIA RTX（NGX 能力）。
+    /// 启动参数 --force-dlss 可在 AMD 上强制开放（仅测试命令/失败路径）。</summary>
+    public bool DlssAvailable => ProcessingOrchestrator.ForceDlssForTesting
+        || (Tools.NvEncExists && Gpu.SupportsHdr);
 
     public string DlssHint => DlssAvailable
         ? "DLSS 走 NVEncC 的 NGX VSR / NVOF FRUC（视频级处理）：超分/补帧在合并后整段执行，速度取决于 RTX 显卡。"

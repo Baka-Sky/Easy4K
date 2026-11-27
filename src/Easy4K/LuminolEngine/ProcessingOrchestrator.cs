@@ -133,6 +133,10 @@ public sealed class ProcessingOrchestrator
     /// <summary>本次是否抑制桌面 ERROR 报告（用户主动中止，如选择「更换其他模型」）。</summary>
     public bool SuppressFailureReport { get; private set; }
 
+    /// <summary>测试用：绕过 NVIDIA RTX 检查，强制在任意显卡（含 AMD）上执行 DLSS 命令。
+    /// 由 --force-dlss 启动参数置位；NVEncC / NGX 不可用时会在 DLSS 阶段给出真实报错。</summary>
+    public static bool ForceDlssForTesting { get; set; }
+
     /// <summary>运行整个流水线。阶段顺序与《Easy4K流水线逻辑》一致：
     /// 测试（上层 RunPreProcessTestAsync）→ 拆帧 → 超分 → 补帧 → AudioSR → 合并 → 视频审查。
     /// 返回最终输出文件路径；失败返回 null。</summary>
@@ -1686,11 +1690,13 @@ public sealed class ProcessingOrchestrator
         var wantFi = ctx.Options.Interpolation && VfiCatalog.IsDlssModel(ctx.IfModel);
         if (!wantSr && !wantFi) return inputVideo;
 
-        if (!ctx.Gpu.SupportsHdr)
+        if (!ctx.Gpu.SupportsHdr && !ForceDlssForTesting)
         {
             Fail("DLSS 超分/补帧需要 NVIDIA RTX 显卡（NGX）；当前显卡不支持");
             return null;
         }
+        if (ForceDlssForTesting && !ctx.Gpu.SupportsHdr)
+            _logger.Warn("DLSS 测试模式：已绕过 NVIDIA RTX 检查，尝试在非 N 卡环境执行 NVEncC（预计会失败并记录真实错误）");
         if (!ctx.Tools.NvEncExists)
         {
             Fail($"DLSS 需要 NVEncC（找不到 {ctx.Tools.NvEncExe}）");
