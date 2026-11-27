@@ -2510,7 +2510,9 @@ public partial class MainViewModel : ObservableObject
             {
                 if (!DlssAvailable) continue;
                 var v = SrCatalog.Find(m)?.Variant;
-                if (Gpu.IsNvidia && Gpu.Series > 0 && v is not null && !v.SupportsGpu(Gpu.Series)) continue;
+                // --force-dlss（测试）时跳过代际过滤，便于在低代 NVIDIA 卡上验证命令与报错路径
+                if (!Easy4K.LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting
+                    && Gpu.IsNvidia && Gpu.Series > 0 && v is not null && !v.SupportsGpu(Gpu.Series)) continue;
                 SrModels.Add(m);
                 continue;
             }
@@ -2567,7 +2569,8 @@ public partial class MainViewModel : ObservableObject
 
         // DLSS 族按显卡代际过滤（DLSS 3→RTX20+、4→RTX40+、5→RTX50+）；其它族 MinSeries=0 不受影响
         var variants = family.Variants;
-        if (Gpu.IsNvidia && Gpu.Series > 0)
+        if (!Easy4K.LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting
+            && Gpu.IsNvidia && Gpu.Series > 0)
         {
             if (variants.Any(v => v.IsDlss))
                 variants = variants.Where(v => v.SupportsGpu(Gpu.Series)).ToList();

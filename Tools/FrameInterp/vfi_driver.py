@@ -403,14 +403,34 @@ def compile_tensorrt(adapter):
     except Exception as e:
         raise RuntimeError(f"未安装 torch-tensorrt：{e!r}")
 
-    modules = [(name, obj) for name, obj in vars(adapter).items() if isinstance(obj, torch.nn.Module)]
+    # 适配器本身不是 nn.Module（例如 Practical-RIFE 的 Model 只是包装类），
+    # 真正的网络在 adapter.model.flownet 这类二级属性上，因此按两层查找。
+    modules = []  # (owner, attr, module, 显示名)
+    for name, obj in vars(adapter).items():
+        if isinstance(obj, torch.nn.Module):
+            modules.append((adapter, name, obj, name))
+        elif hasattr(obj, "__dict__") and not isinstance(obj, (str, bytes, torch.Tensor)):
+            for sub, val in vars(obj).items():
+                if isinstance(val, torch.nn.Module):
+                    modules.append((obj, sub, val, f"{name}.{sub}"))
     if not modules:
         raise RuntimeError("适配器里没有可编译的 nn.Module，无法启用 TensorRT")
 
     log(f"进度 25%：开始编译 {len(modules)} 个模块（首次可能较慢）")
-    for i, (name, obj) in enumerate(modules):
-        log(f"进度 {30 + int(60 * (i + 1) / len(modules))}%：编译模块 {name}")
-        setattr(adapter, name, torch.compile(obj, backend="tensorrt", dynamic=False))
+    for i, (owner, attr, obj, name) in enumerate(modules):
+        log(f"进度 {30 + int(50 * (i + 1) / len(modules))}%：编译模块 {name}")
+        setattr(owner, attr, torch.compile(obj, backend="tensorrt", dynamic=False))
+
+    # torch.compile 是惰性的：必须真跑一次才会触发 TensorRT 引擎构建，
+    # 否则「编译阶段」只是空过。这里用 128x128 假帧跑一遍适配器入口。
+    if hasattr(adapter, "inference_ts"):
+        log("进度 80%：用 128x128 假帧触发 TensorRT 引擎构建")
+        dummy = torch.zeros(1, 3, 128, 128, device=DEVICE)
+        adapter.inference_ts(dummy, dummy.clone(), [0.5])
+        log("进度 95%：TensorRT 引擎构建完成")
+    else:
+        log("进度 95%：适配器未提供 inference_ts，引擎将在首次推理时构建")
+
     log("进度 100%：TensorRT 编译完成")
     return adapter
 

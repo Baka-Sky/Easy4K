@@ -467,6 +467,11 @@ public partial class App : Application
         {
             File.AppendAllText(CrashLogPath, $"[SelfTest @ {DateTime.Now}]\n{ex}\n\n");
         }
+        finally
+        {
+            // 自测是自动化模式：报告写完即退出，方便远程循环回归测试
+            try { Application.Current.Exit(); } catch { }
+        }
     }
 }
 
