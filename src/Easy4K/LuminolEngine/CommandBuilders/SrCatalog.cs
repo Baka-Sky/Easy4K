@@ -17,10 +17,14 @@ public static class SrCatalog
         IReadOnlyList<int> Scales,
         string ArgsTemplate,
         string Scene,
-        int Stars)
+        int Stars,
+        int MinSeries = 0)
     {
         /// <summary>该模型是否支持指定倍率</summary>
         public bool Supports(int scale) => Scales.Contains(scale);
+
+        /// <summary>该模型要求的最低 RTX 系列（0 = 无要求；20/40/50 分别对应 RTX 20/40/50）</summary>
+        public bool SupportsGpu(int series) => MinSeries <= 0 || series <= 0 || series >= MinSeries;
     }
 
     /// <summary>一个超分算法（「种类」下拉框里的一项 = 一个引擎）</summary>
@@ -121,14 +125,19 @@ public static class SrCatalog
             }),
 
         // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。
-        // 因此没有 ArgsTemplate（帧级阶段会跳过），由 ProcessingOrchestrator 在合并后单独执行。
+        // NVEncC/NGX 本身不区分 DLSS 代数，这里把 3/4/5 映射为 VSR 质量档（2/3/4）：
+        // DLSS 3 = 速度优先、DLSS 4 = 均衡、DLSS 5 = 质量优先。
         new("DLSS（NVIDIA RTX，视频级 VSR）", "dlss",
             "NVIDIA RTX 专用 · 合并后由 NVEncC NGX VSR 整段重建；A 卡 / 核显无法使用",
             4,
             new Variant[]
             {
-                new("dlss-superres", new[] { 2, 3, 4 }, "",
-                    "DLSS 超分：整段视频级 AI 重建，速度取决于 RTX 显卡；实拍/动漫通用", 4),
+                new("DLSS 3 超分", new[] { 2, 3, 4 }, "dlss-vsr:2",
+                    "DLSS 3：VSR 质量档 2，速度优先；需要 RTX 20 及以上", 3, 20),
+                new("DLSS 4 超分", new[] { 2, 3, 4 }, "dlss-vsr:3",
+                    "DLSS 4：VSR 质量档 3，速度与画质均衡；需要 RTX 40 及以上", 4, 40),
+                new("DLSS 5 超分", new[] { 2, 3, 4 }, "dlss-vsr:4",
+                    "DLSS 5：VSR 质量档 4，质量优先；需要 RTX 50 及以上", 5, 50),
             }),
     };
 
@@ -185,4 +194,15 @@ public static class SrCatalog
 
     /// <summary>该算法族是否为 DLSS（供 UI 在切换算法时做 NVIDIA 拦截）</summary>
     public static bool IsDlssFamily(int index) => At(index)?.ExeKey == "dlss";
+
+    /// <summary>DLSS 超分模型 → NGX VSR 质量档（1~4）。ArgsTemplate 形如 dlss-vsr:3；
+    /// 未知或旧模型返回默认 4（质量优先）。</summary>
+    public static int DlssQuality(string? modelName)
+    {
+        var tpl = Find(modelName)?.Variant.ArgsTemplate ?? "";
+        var idx = tpl.LastIndexOf(':');
+        if (idx >= 0 && int.TryParse(tpl[(idx + 1)..], out var q))
+            return Math.Clamp(q, 1, 4);
+        return 4;
+    }
 }

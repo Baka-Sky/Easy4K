@@ -753,12 +753,12 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _useTensorRt;
 
-    /// <summary>TensorRT 加速是否可用：PyTorch 轨工具就绪且是 NVIDIA 显卡</summary>
-    public bool TensorRtAvailable => VfiTorchUsable;
+    /// <summary>TensorRT 加速选项始终可勾选：缺 torch-tensorrt 或编译失败时由驱动自动回退普通推理，
+    /// 不再用「文件是否存在」直接禁用选项。</summary>
+    public bool TensorRtAvailable => true;
 
-    public string TensorRtHint => TensorRtAvailable
-        ? "TensorRT 会把 PyTorch 补帧模型编译成本机引擎：编译一次后推理更快，首次运行会明显变慢；编译失败自动回退普通 PyTorch 推理。"
-        : "TensorRT 仅支持 NVIDIA 显卡（且需要 Tools\\python-torch 与 torch-tensorrt）；当前环境不可用。";
+    public string TensorRtHint =>
+        "开启后 PyTorch 轨补帧会尝试用 torch-tensorrt 编译模型；首次编译较慢，未安装 torch-tensorrt 或编译失败会自动回退普通推理，不影响出片。";
 
     /// <summary>使用 CPU 处理所有模型（超分/补帧 NCNN -g -1），速度慢</summary>
     [ObservableProperty]
@@ -2504,10 +2504,14 @@ public partial class MainViewModel : ObservableObject
         SrModels.Clear();
         foreach (var m in SrCatalog.ModelsFor(SrEngineIndex, SrScale))
         {
-            // DLSS 没有 ncnn 引擎/模型文件：可用时（NVIDIA RTX 或 --force-dlss）直接列出
+            // DLSS 没有 ncnn 引擎/模型文件：可用时（NVEncC 已部署）直接列出；
+            // 检测到 NVIDIA 显卡时按代际过滤（DLSS 3→RTX20+、4→RTX40+、5→RTX50+）
             if (SrCatalog.IsDlss(m))
             {
-                if (DlssAvailable) SrModels.Add(m);
+                if (!DlssAvailable) continue;
+                var v = SrCatalog.Find(m)?.Variant;
+                if (Gpu.IsNvidia && Gpu.Series > 0 && v is not null && !v.SupportsGpu(Gpu.Series)) continue;
+                SrModels.Add(m);
                 continue;
             }
             var exe = SrCommandBuilder.ExeFor(Tools, m);
@@ -2559,7 +2563,16 @@ public partial class MainViewModel : ObservableObject
             return preferred.Concat(rest).ToList();
         }
         var family = VfiCatalog.At(IfEngineIndex);
-        return family is null ? Array.Empty<string>() : family.Variants.Select(v => v.Name).ToList();
+        if (family is null) return Array.Empty<string>();
+
+        // DLSS 族按显卡代际过滤（DLSS 3→RTX20+、4→RTX40+、5→RTX50+）；其它族 MinSeries=0 不受影响
+        var variants = family.Variants;
+        if (Gpu.IsNvidia && Gpu.Series > 0)
+        {
+            if (variants.Any(v => v.IsDlss))
+                variants = variants.Where(v => v.SupportsGpu(Gpu.Series)).ToList();
+        }
+        return variants.Select(v => v.Name).ToList();
     }
 
     /// <summary>PyTorch 轨补帧工具是否就绪（python-torch + vfi_driver.py；不看显卡）</summary>
@@ -2568,14 +2581,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>PyTorch 轨补帧能否真正使用：工具就绪 + 必须是 NVIDIA 显卡（依赖 cupy/CUDA）</summary>
     public bool VfiTorchUsable => Tools.VfiTorchReady && _gpu?.IsNvidia == true;
 
-    /// <summary>DLSS 超分 / DLSS 补帧能否使用：NVEncC 已部署 + NVIDIA RTX（NGX 能力）。
-    /// 启动参数 --force-dlss 可在 AMD 上强制开放（仅测试命令/失败路径）。</summary>
-    public bool DlssAvailable => ProcessingOrchestrator.ForceDlssForTesting
-        || (Tools.NvEncExists && Gpu.SupportsHdr);
+    /// <summary>DLSS 超分 / DLSS 补帧能否使用：当前为 UI 预览临时放开，只要求 NVEncC 已部署。
+    /// 正式限制应恢复为「NVIDIA RTX（NGX）」，见 DlssAvailable 的原始条件。
+    /// 启动参数 --force-dlss 仍保留，用于强制走 DLSS 命令做失败路径测试。</summary>
+    public bool DlssAvailable => Tools.NvEncExists;
 
     public string DlssHint => DlssAvailable
-        ? "DLSS 走 NVEncC 的 NGX VSR / NVOF FRUC（视频级处理）：超分/补帧在合并后整段执行，速度取决于 RTX 显卡。"
-        : "DLSS 超分/补帧仅支持 NVIDIA RTX 显卡（需要 Tools\\NVEncC-7）；A 卡 / 核显无法使用。";
+        ? "DLSS 走 NVEncC 的 NGX VSR / NVOF FRUC（视频级处理）。代际支持：DLSS 3 需 RTX 20+，DLSS 4 需 RTX 40+，DLSS 5 需 RTX 50+；检测到 NVIDIA 显卡时会自动隐藏不支持的档位。"
+        : "DLSS 超分/补帧需要 NVEncC（Tools\\NVEncC-7）；缺少时无法使用。";
 
     /// <summary>配置里的默认补帧模型（NCNN 引擎优先选中它）</summary>
     public string DefaultIfModel => _app.DefaultIfModel;

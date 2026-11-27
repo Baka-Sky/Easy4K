@@ -13,13 +13,16 @@ namespace Easy4K.LuminolEngine.CommandBuilders;
 public static class VfiCatalog
 {
     /// <summary>一个补帧版本（「模型」下拉框里的一项）</summary>
-    public sealed record Variant(string Name, string DriverKey, string Scene, int Stars)
+    public sealed record Variant(string Name, string DriverKey, string Scene, int Stars, int MinSeries = 0)
     {
         /// <summary>是否属于 DLSS 视频级补帧（NVEncC NVOF FRUC，不走帧目录推理）</summary>
-        public bool IsDlss => DriverKey.StartsWith("dlss_", StringComparison.OrdinalIgnoreCase);
+        public bool IsDlss => DriverKey.StartsWith("dlss", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>是否属于 PyTorch 轨（依赖 CUDA / cupy，仅 NVIDIA 显卡可用）</summary>
         public bool IsTorch => DriverKey.Length > 0 && !IsDlss;
+
+        /// <summary>该模型要求的最低 RTX 系列（0 = 无要求）</summary>
+        public bool SupportsGpu(int series) => MinSeries <= 0 || series <= 0 || series >= MinSeries;
     }
 
     /// <summary>一个补帧种类（「种类」下拉框里的一项，等于一个模型族）。
@@ -81,13 +84,15 @@ public static class VfiCatalog
             }),
 
         // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
-        // 帧级补帧阶段会跳过，由 ProcessingOrchestrator 在合并后单独执行。
+        // NVOF 光流本身不区分 DLSS 代数，3/4/5 只是 UI 上统一的选择项，实际执行同一套 FRUC。
         new("DLSS（NVIDIA RTX，NVOF FRUC）",
             "NVIDIA RTX 专用 · 合并后由 NVEncC 光流 FRUC 整段补帧；A 卡 / 核显无法使用",
             4,
             new Variant[]
             {
-                new("DLSS 补帧", "dlss_fruc", "DLSS 补帧：整段视频级光流插帧，支持任意目标帧率；实拍/动漫通用", 4),
+                new("DLSS 3 补帧", "dlss3_fruc", "DLSS 3：NVOF FRUC 整段补帧；需要 RTX 20 及以上", 3, 20),
+                new("DLSS 4 补帧", "dlss4_fruc", "DLSS 4：NVOF FRUC 整段补帧；需要 RTX 40 及以上", 4, 40),
+                new("DLSS 5 补帧", "dlss5_fruc", "DLSS 5：NVOF FRUC 整段补帧；需要 RTX 50 及以上", 5, 50),
             }),
     };
 

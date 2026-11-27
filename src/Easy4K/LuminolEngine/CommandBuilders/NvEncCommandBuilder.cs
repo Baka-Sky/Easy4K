@@ -35,10 +35,11 @@ public static class NvEncCommandBuilder
     /// 两者可单独或同时使用：
     ///   · outWidth/outHeight &gt; 0 → --output-res + --vpp-resize algo=ngx-vsr（DLSS 超分）
     ///   · frucFps &gt; 0           → --vpp-fruc fps=（DLSS 补帧，光流插帧）
+    /// vsrQuality 对应界面 DLSS 3/4/5（1~4 档，越大越锐越慢）。
     /// 这一步在帧流水线合并之后执行，因此不占用帧目录，也不受拆帧/合并分辨率影响。
     /// </summary>
     public static string BuildDlss(string inputVideo, string outputVideo,
-        int outWidth, int outHeight, double frucFps, bool copySubtitles = false)
+        int outWidth, int outHeight, double frucFps, bool copySubtitles = false, int vsrQuality = 4)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(outputVideo)!);
 
@@ -48,8 +49,7 @@ public static class NvEncCommandBuilder
         if (outWidth > 0 && outHeight > 0)
         {
             sb.Append($"--output-res {outWidth}x{outHeight} ");
-            // vsr-quality 1~4：越大画面越锐、速度越慢；默认取 4（质量优先）
-            sb.Append("--vpp-resize algo=ngx-vsr,vsr-quality=4 ");
+            sb.Append($"--vpp-resize algo=ngx-vsr,vsr-quality={Math.Clamp(vsrQuality, 1, 4)} ");
         }
         if (frucFps > 0)
             sb.Append($"--vpp-fruc fps={frucFps.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} ");

@@ -1690,13 +1690,9 @@ public sealed class ProcessingOrchestrator
         var wantFi = ctx.Options.Interpolation && VfiCatalog.IsDlssModel(ctx.IfModel);
         if (!wantSr && !wantFi) return inputVideo;
 
-        if (!ctx.Gpu.SupportsHdr && !ForceDlssForTesting)
-        {
-            Fail("DLSS 超分/补帧需要 NVIDIA RTX 显卡（NGX）；当前显卡不支持");
-            return null;
-        }
-        if (ForceDlssForTesting && !ctx.Gpu.SupportsHdr)
-            _logger.Warn("DLSS 测试模式：已绕过 NVIDIA RTX 检查，尝试在非 N 卡环境执行 NVEncC（预计会失败并记录真实错误）");
+        // UI 预览期间不再提前拦截非 RTX 显卡：仍执行 NVEncC 命令，失败时记录真实原因（如 CUDA not available）
+        if (!ctx.Gpu.SupportsHdr)
+            _logger.Warn("当前显卡不是 NVIDIA RTX：DLSS 依赖 NGX/CUDA，本次 NVEncC 很可能失败，日志会记录真实错误");
         if (!ctx.Tools.NvEncExists)
         {
             Fail($"DLSS 需要 NVEncC（找不到 {ctx.Tools.NvEncExe}）");
@@ -1711,7 +1707,8 @@ public sealed class ProcessingOrchestrator
             : $"目标 {st.OutFps:0.##}fps";
         var args = NvEncCommandBuilder.BuildDlss(inputVideo, dlssVideo,
             wantSr ? st.OutWidth : 0, wantSr ? st.OutHeight : 0,
-            wantFi ? st.OutFps : 0, copySubtitles);
+            wantFi ? st.OutFps : 0, copySubtitles,
+            vsrQuality: SrCatalog.DlssQuality(ctx.SrModel));
         var label = wantSr && wantFi ? "DLSS 超分+补帧中" : wantSr ? "DLSS 超分中" : "DLSS 补帧中";
         _logger.Info($"{label}: {targetText}");
         _logger.Command($"NVEncC64 {args}");

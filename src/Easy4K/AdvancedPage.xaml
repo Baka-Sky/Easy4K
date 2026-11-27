@@ -336,7 +336,7 @@
                                   Visibility="{x:Bind Vm.CrashUhdOptionVis, Mode=OneWay}"/>
                         <CheckBox x:Name="LowerQualityCb" Content="降低部分画质以降低显存/内存占用 (NCNN: -u UHD 模式；PyTorch 轨补帧: FP16 半精度，不支持时自动回退；可与安全帧率共存)" IsChecked="{x:Bind Vm.LowerQualityForVram, Mode=TwoWay}" FontSize="12"/>
                         <CheckBox x:Name="GpuAccelerationCb" Content="{x:Bind Vm.GpuAccelerationLabel, Mode=OneWay}" IsChecked="{x:Bind Vm.UseGpuAcceleration, Mode=TwoWay}" FontSize="12"/>
-                        <CheckBox x:Name="TensorRtCb" Content="使用 TensorRT 加速 (PyTorch 轨补帧：用 torch-tensorrt 编译模型，首次编译较慢；编译失败自动回退普通推理；仅 NVIDIA 可用)"
+                        <CheckBox x:Name="TensorRtCb" Content="使用 TensorRT 加速 (PyTorch 轨补帧：用 torch-tensorrt 编译模型，首次编译较慢；编译失败或环境缺少组件时自动回退普通推理)"
                                   IsChecked="{x:Bind Vm.UseTensorRt, Mode=TwoWay}" FontSize="12"/>
                         <TextBlock Text="{x:Bind Vm.TensorRtHint, Mode=OneWay}" FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
                         <CheckBox x:Name="CpuProcessingCb" Content="使用CPU处理所有模型 (超分/补帧 NCNN -g -1；注意：超分无 CPU 后端会自动升级为 GPU、SDR→HDR 固定用 NVIDIA GPU；速度很慢，仅在 GPU 不可用/不稳定时建议开启)"
