@@ -42,6 +42,9 @@ public sealed partial class AdvancedPage : Page
 
         _lastConfirmedThreads = Vm.ThreadCount;
 
+        // 配置里残留的 TensorRT 勾选（换到 A 卡/未装 python-torch）自动关闭，避免"勾着却用不了"
+        if (!Vm.TensorRtAvailable && Vm.UseTensorRt) Vm.UseTensorRt = false;
+
         // 卡片右下角插图（帧去重 / 音频超分）：浅色主题用黑版、深色主题用白版（主题变化时换图）。
         // 构造期就发起解码（与页面构建/布局重叠，不等 Loaded），否则图片会在页面已经显示出来之后才"跳"出来。
         ApplyCardArt();
@@ -496,6 +499,8 @@ public sealed partial class AdvancedPage : Page
         SafeFrameRateCb.IsEnabled = enabled;
         LowerQualityCb.IsEnabled = enabled;
         GpuAccelerationCb.IsEnabled = enabled;
+        // TensorRT 只作用于 PyTorch 轨补帧：CPU 模式 / 非 NVIDIA / python-torch 未就绪时禁用
+        TensorRtCb.IsEnabled = enabled && Vm.TensorRtAvailable;
         // CPU 模式下 -g -1 固定走 CPU，GPU 选择没有意义：一起置灰
         PipelineGpuCb.IsEnabled = enabled;
         PipelineGpuHint.Opacity = enabled ? 0.6 : 0.25;

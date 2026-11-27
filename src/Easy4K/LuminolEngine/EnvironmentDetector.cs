@@ -198,6 +198,9 @@ public sealed class EnvironmentDetector
 
         foreach (var fam in SrCatalog.Families)
         {
+            // DLSS 超分由 NVEncC 在合并后整段执行，没有 ncnn 模型文件，启动自检不要求
+            if (fam.ExeKey == "dlss") continue;
+
             var exe = tools.SrExeFor(fam.ExeKey);
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
             {

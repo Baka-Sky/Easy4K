@@ -38,6 +38,8 @@ public sealed class AppSettings
     public bool RetryUhdOnCrash { get; set; }
     /// <summary>使 FFmpeg 尝试使用 GPU 加速（拆帧解码 -hwaccel / 合并帧 GPU 编码器优先，失败自动回退 CPU）</summary>
     public bool UseGpuAcceleration { get; set; } = true;
+    /// <summary>使用 TensorRT 加速 PyTorch 轨补帧（vfi_driver 用 torch-tensorrt 编译模型；仅 NVIDIA，首次编译较慢）</summary>
+    public bool UseTensorRt { get; set; }
     /// <summary>使用 CPU 处理所有模型（超分/补帧 NCNN -g -1），速度慢，仅在 GPU 不可用/不稳定时使用</summary>
     public bool UseCpuProcessing { get; set; }
 

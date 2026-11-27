@@ -103,6 +103,7 @@ public partial class MainViewModel : ObservableObject
         _retryUhdOnCrash = app.RetryUhdOnCrash;
         _lowerQualityForVram = app.LowerQualityForVram;
         _useGpuAcceleration = app.UseGpuAcceleration;
+        _useTensorRt = app.UseTensorRt;
         _useCpuProcessing = app.UseCpuProcessing;
         _sceneGuardEnabled = app.SceneGuardEnabled;
         _noReport = !app.ReportEnabled;
@@ -746,6 +747,17 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _useGpuAcceleration = true;
 
+    /// <summary>使用 TensorRT 加速 PyTorch 轨补帧（vfi_driver --tensorrt；仅 NVIDIA 可用，首次编译较慢）</summary>
+    [ObservableProperty]
+    private bool _useTensorRt;
+
+    /// <summary>TensorRT 加速是否可用：PyTorch 轨工具就绪且是 NVIDIA 显卡</summary>
+    public bool TensorRtAvailable => VfiTorchUsable;
+
+    public string TensorRtHint => TensorRtAvailable
+        ? "TensorRT 会把 PyTorch 补帧模型编译成本机引擎：编译一次后推理更快，首次运行会明显变慢；编译失败自动回退普通 PyTorch 推理。"
+        : "TensorRT 仅支持 NVIDIA 显卡（且需要 Tools\\python-torch 与 torch-tensorrt）；当前环境不可用。";
+
     /// <summary>使用 CPU 处理所有模型（超分/补帧 NCNN -g -1），速度慢</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CrashUhdOptionVis))]
@@ -836,6 +848,15 @@ public partial class MainViewModel : ObservableObject
         _settings.Save(_app, _pathConfig);
     }
 
+    partial void OnUseTensorRtChanged(bool value)
+    {
+        _app.UseTensorRt = value;
+        _settings.Save(_app, _pathConfig);
+        _logger.Info(value
+            ? "已开启 TensorRT 加速：PyTorch 轨补帧将尝试用 torch-tensorrt 编译模型（首次较慢，失败自动回退）"
+            : "已关闭 TensorRT 加速：PyTorch 轨补帧使用普通推理");
+    }
+
     partial void OnUseCpuProcessingChanged(bool value)
     {
         _app.UseCpuProcessing = value;
@@ -847,6 +868,7 @@ public partial class MainViewModel : ObservableObject
             UseSafeFrameRate = false;
             LowerQualityForVram = false;
             UseGpuAcceleration = false;
+            UseTensorRt = false;
             // 音频超分的 FP16 权重包只能在 GPU 上跑：主管线与单文件都拉回 FP32
             if (string.Equals(AudioSrPrecision, "fp16", StringComparison.OrdinalIgnoreCase)) AudioSrPrecision = "fp32";
             if (string.Equals(SfAudioPrecision, "fp16", StringComparison.OrdinalIgnoreCase)) SfAudioPrecision = "fp32";
@@ -2537,6 +2559,13 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>PyTorch 轨补帧能否真正使用：工具就绪 + 必须是 NVIDIA 显卡（依赖 cupy/CUDA）</summary>
     public bool VfiTorchUsable => Tools.VfiTorchReady && _gpu?.IsNvidia == true;
+
+    /// <summary>DLSS 超分 / DLSS 补帧能否使用：NVEncC 已部署 + NVIDIA RTX（NGX 能力）</summary>
+    public bool DlssAvailable => Tools.NvEncExists && Gpu.SupportsHdr;
+
+    public string DlssHint => DlssAvailable
+        ? "DLSS 走 NVEncC 的 NGX VSR / NVOF FRUC（视频级处理）：超分/补帧在合并后整段执行，速度取决于 RTX 显卡。"
+        : "DLSS 超分/补帧仅支持 NVIDIA RTX 显卡（需要 Tools\\NVEncC-7）；A 卡 / 核显无法使用。";
 
     /// <summary>配置里的默认补帧模型（NCNN 引擎优先选中它）</summary>
     public string DefaultIfModel => _app.DefaultIfModel;

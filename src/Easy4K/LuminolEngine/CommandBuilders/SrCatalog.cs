@@ -119,6 +119,17 @@ public static class SrCatalog
                 new("waifu2x-photo", new[] { 2 }, "-m models-upconv_7_photo -n 1 -s {scale}",
                     "实拍向，速度最快", 3),
             }),
+
+        // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。
+        // 因此没有 ArgsTemplate（帧级阶段会跳过），由 ProcessingOrchestrator 在合并后单独执行。
+        new("DLSS（NVIDIA RTX，视频级 VSR）", "dlss",
+            "NVIDIA RTX 专用 · 合并后由 NVEncC NGX VSR 整段重建；A 卡 / 核显无法使用",
+            4,
+            new Variant[]
+            {
+                new("dlss-superres", new[] { 2, 3, 4 }, "",
+                    "DLSS 超分：整段视频级 AI 重建，速度取决于 RTX 显卡；实拍/动漫通用", 4),
+            }),
     };
 
     /// <summary>「种类」下拉框的显示文本</summary>
@@ -167,4 +178,11 @@ public static class SrCatalog
 
     /// <summary>模型名 → 推荐星级；未知模型返回 0</summary>
     public static int StarsOf(string? modelName) => Find(modelName)?.Variant.Stars ?? 0;
+
+    /// <summary>该模型是否为 DLSS 超分（视频级 NGX VSR，不走逐帧 ncnn 阶段）</summary>
+    public static bool IsDlss(string? modelName) =>
+        Find(modelName)?.Family.ExeKey == "dlss";
+
+    /// <summary>该算法族是否为 DLSS（供 UI 在切换算法时做 NVIDIA 拦截）</summary>
+    public static bool IsDlssFamily(int index) => At(index)?.ExeKey == "dlss";
 }

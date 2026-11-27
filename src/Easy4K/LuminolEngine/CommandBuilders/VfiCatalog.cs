@@ -15,8 +15,11 @@ public static class VfiCatalog
     /// <summary>一个补帧版本（「模型」下拉框里的一项）</summary>
     public sealed record Variant(string Name, string DriverKey, string Scene, int Stars)
     {
+        /// <summary>是否属于 DLSS 视频级补帧（NVEncC NVOF FRUC，不走帧目录推理）</summary>
+        public bool IsDlss => DriverKey.StartsWith("dlss_", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>是否属于 PyTorch 轨（依赖 CUDA / cupy，仅 NVIDIA 显卡可用）</summary>
-        public bool IsTorch => DriverKey.Length > 0;
+        public bool IsTorch => DriverKey.Length > 0 && !IsDlss;
     }
 
     /// <summary>一个补帧种类（「种类」下拉框里的一项，等于一个模型族）。
@@ -76,6 +79,16 @@ public static class VfiCatalog
                 new("GIMM-VFI-R",   "gimm_r",   "RAFT 主干，无感知增强（指标向）", 4),
                 new("GIMM-VFI-F",   "gimm_f",   "FlowFormer 主干，无感知增强（指标向）", 3),
             }),
+
+        // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
+        // 帧级补帧阶段会跳过，由 ProcessingOrchestrator 在合并后单独执行。
+        new("DLSS（NVIDIA RTX，NVOF FRUC）",
+            "NVIDIA RTX 专用 · 合并后由 NVEncC 光流 FRUC 整段补帧；A 卡 / 核显无法使用",
+            4,
+            new Variant[]
+            {
+                new("DLSS 补帧", "dlss_fruc", "DLSS 补帧：整段视频级光流插帧，支持任意目标帧率；实拍/动漫通用", 4),
+            }),
     };
 
     /// <summary>「种类」下拉框的显示文本</summary>
@@ -122,5 +135,11 @@ public static class VfiCatalog
     public static int StarsOf(string? modelName) => FindAny(modelName)?.Stars ?? 0;
 
     /// <summary>该模型是否走 PyTorch 轨（依赖 CUDA / cupy，仅 NVIDIA 可用）</summary>
-    public static bool IsTorchModel(string? modelName) => DriverKey(modelName).Length > 0;
+    public static bool IsTorchModel(string? modelName) => DriverKey(modelName).Length > 0 && !IsDlssModel(modelName);
+
+    /// <summary>该模型是否为 DLSS 视频级补帧（NVEncC NVOF FRUC）</summary>
+    public static bool IsDlssModel(string? modelName) => FindAny(modelName)?.IsDlss == true;
+
+    /// <summary>该种类是否为 DLSS 补帧族（供 UI 在切换种类时做 NVIDIA 拦截）</summary>
+    public static bool IsDlssFamily(int index) => At(index)?.Variants.Any(v => v.IsDlss) == true;
 }

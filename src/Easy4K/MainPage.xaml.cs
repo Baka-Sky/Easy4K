@@ -98,6 +98,9 @@ public sealed partial class MainPage : Page
         // 下拉框的事件此时被抑制，走不到 OnIfEngineSelectionChanged 里的那层拦截，所以这里单独判一次。
         if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable)
             ifFamily = 0;
+        // DLSS 补帧需要 NVIDIA RTX + NVEncC：配置里残留 DLSS 族时退回 NCNN
+        if (EnforceGpuGating && VfiCatalog.IsDlssFamily(ifFamily) && !Vm.DlssAvailable)
+            ifFamily = 0;
         _suppressIfEngineEvent = true;
         IfEngineCombo.ItemsSource = Vm.IfEngines.ToList();
         IfEngineCombo.SelectedIndex = ifFamily;
@@ -108,8 +111,12 @@ public sealed partial class MainPage : Page
         // 超分「算法」下拉框：对齐到配置里保存的模型所属算法（「模型」下拉框由 Vm.SrModels 绑定自动跟随）
         _suppressSrEngineEvent = true;
         SrEngineCombo.ItemsSource = Vm.SrEngines.ToList();
-        SrEngineCombo.SelectedIndex = Vm.SrEngineIndex;
+        var srFamily = Vm.SrEngineIndex;
+        if (EnforceGpuGating && SrCatalog.IsDlssFamily(srFamily) && !Vm.DlssAvailable)
+            srFamily = 0;
+        SrEngineCombo.SelectedIndex = srFamily;
         _suppressSrEngineEvent = false;
+        if (srFamily != Vm.SrEngineIndex) Vm.SwitchSrEngine(srFamily);
     }
 
     /// <summary>程序回填超分「算法」下拉框时抑制 SelectionChanged</summary>
@@ -122,6 +129,12 @@ public sealed partial class MainPage : Page
         if (_suppressSrEngineEvent) return;
         var idx = SrEngineCombo.SelectedIndex;
         if (idx < 0) return;
+        // DLSS 超分走 NVEncC NGX VSR（视频级），需要 NVIDIA RTX：A 卡/核显选不了
+        if (EnforceGpuGating && SrCatalog.IsDlssFamily(idx) && !Vm.DlssAvailable)
+        {
+            _ = WarnDlssSrNeedsNvidiaAsync();
+            return;
+        }
         Vm.SwitchSrEngine(idx);
     }
 
@@ -142,6 +155,12 @@ public sealed partial class MainPage : Page
         if (EnforceGpuGating && VfiCatalog.IsTorchFamily(idx) && !Vm.VfiTorchUsable)
         {
             await WarnTorchEngineNeedsNvidiaAsync();
+            return;
+        }
+        // DLSS 补帧走 NVEncC NVOF FRUC（视频级），需要 NVIDIA RTX
+        if (EnforceGpuGating && VfiCatalog.IsDlssFamily(idx) && !Vm.DlssAvailable)
+        {
+            await WarnDlssIfNeedsNvidiaAsync();
             return;
         }
         Vm.IfEngineIndex = idx;
@@ -166,6 +185,75 @@ public sealed partial class MainPage : Page
                     + "AMD 显卡与核显跑不了。\n\n"
                     + "Bro 去买老黄的 RTX 显卡就可以开启本补帧种类了哦！\n\n"
                     + "已退回 NCNN-RIFE（Vulkan，全显卡通用）。",
+            CloseButtonText = "知道了",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        await dlg.ShowLocalizedAsync();
+    }
+
+    /// <summary>选 DLSS 超分但显卡不支持：提示并退回原算法。</summary>
+    private async Task WarnDlssSrNeedsNvidiaAsync()
+    {
+        _suppressSrEngineEvent = true;
+        try { SrEngineCombo.SelectedIndex = Vm.SrEngineIndex; }
+        finally { _suppressSrEngineEvent = false; }
+
+        var dlg = new ContentDialog
+        {
+            Title = "DLSS 超分需要 NVIDIA RTX 显卡",
+            Content = "DLSS 超分由 NVEncC 的 NVIDIA NGX VSR 整段视频级重建，只有 NVIDIA RTX 20/30/40/50 系列可用。\n\n"
+                    + "当前显卡不支持（或未部署 Tools\\NVEncC-7），已退回原来的超分算法。",
+            CloseButtonText = "知道了",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        await dlg.ShowLocalizedAsync();
+    }
+
+    /// <summary>选 DLSS 补帧种类但显卡不支持：提示并退回 NCNN-RIFE。</summary>
+    private async Task WarnDlssIfNeedsNvidiaAsync()
+    {
+        _suppressIfEngineEvent = true;
+        try
+        {
+            IfEngineCombo.SelectedIndex = 0;
+            Vm.IfEngineIndex = 0;
+        }
+        finally { _suppressIfEngineEvent = false; }
+        ReloadIfModelCombo();
+
+        var dlg = new ContentDialog
+        {
+            Title = "DLSS 补帧需要 NVIDIA RTX 显卡",
+            Content = "DLSS 补帧由 NVEncC 的 NVIDIA NVOF FRUC 整段视频级插帧，只有 NVIDIA RTX 20/30/40/50 系列可用。\n\n"
+                    + "当前显卡不支持（或未部署 Tools\\NVEncC-7），已退回 NCNN-RIFE（Vulkan，全显卡通用）。",
+            CloseButtonText = "知道了",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        await dlg.ShowLocalizedAsync();
+    }
+
+    /// <summary>DLSS 补帧模型无法使用时回退到非 DLSS 模型。</summary>
+    private async Task WarnDlssModelNeedsNvidiaAsync(string tried)
+    {
+        var fallback = Vm.GetIfModels().FirstOrDefault(x => !VfiCatalog.IsDlssModel(x)) ?? "";
+        _suppressIfModelEvent = true;
+        try
+        {
+            IfModelCombo.SelectedItem = fallback;
+            Vm.IfModel = fallback;
+            Vm.RefreshIfMultiplierLock(fallback);
+        }
+        finally { _suppressIfModelEvent = false; }
+
+        var dlg = new ContentDialog
+        {
+            Title = "DLSS 补帧需要 NVIDIA RTX 显卡",
+            Content = $"{tried} 由 NVEncC 的 NVIDIA NVOF FRUC 实现，只有 NVIDIA RTX 显卡可用。\n\n"
+                    + "当前显卡不支持（或未部署 Tools\\NVEncC-7）。\n"
+                    + $"已回退到：{fallback}",
             CloseButtonText = "知道了",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
@@ -249,6 +337,11 @@ public sealed partial class MainPage : Page
         if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable)
         {
             _ = WarnTorchModelNeedsNvidiaAsync(m);
+            return;
+        }
+        if (EnforceGpuGating && VfiCatalog.IsDlssModel(m) && !Vm.DlssAvailable)
+        {
+            _ = WarnDlssModelNeedsNvidiaAsync(m);
             return;
         }
         if (m != Vm.IfModel) Vm.IfModel = m;

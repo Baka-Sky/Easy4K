@@ -600,7 +600,7 @@ public sealed class RemoteControlServer
             label = f.Label,
             scene = f.Scene,
             stars = f.Stars,
-            available = true, // 超分全部走 ncnn + Vulkan，A/N/核显通用
+            available = f.ExeKey == "dlss" ? _vm.DlssAvailable : true, // DLSS 需要 NVIDIA RTX + NVEncC
             models = f.Variants.Select(v => new
             {
                 name = v.Name,
@@ -613,6 +613,7 @@ public sealed class RemoteControlServer
         var vfiFamilies = VfiCatalog.Families.Select((f, i) =>
         {
             var torch = f.IsTorch;
+            var dlss = VfiCatalog.IsDlssFamily(i);
             var models = i == 0
                 ? RifeCommandBuilder.ListModels(_vm.Tools.RifeModelsRoot)
                 : f.Variants.Select(v => v.Name).ToArray();
@@ -623,7 +624,7 @@ public sealed class RemoteControlServer
                 scene = f.Scene,
                 stars = f.Stars,
                 torch,
-                available = !torch || nvidia, // PyTorch 族仅 N 卡可用
+                available = dlss ? _vm.DlssAvailable : (!torch || nvidia), // PyTorch 族仅 N 卡；DLSS 还需 NVEncC
                 models
             };
         }).ToArray();
