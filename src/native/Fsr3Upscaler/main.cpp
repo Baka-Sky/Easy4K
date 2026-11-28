@@ -135,7 +135,7 @@ static void InitGpu(Gpu& g)
         else adapter->Release();
     }
     factory->Release();
-    if (!best) Fail("找不到可用的 DX12 显卡");
+    if (!best) Fail("no DX12 GPU found");
     HRESULT hr = D3D12CreateDevice(best, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g.device));
     if (FAILED(hr)) Fail("D3D12CreateDevice", hr);
     { DXGI_ADAPTER_DESC1 d{}; best->GetDesc1(&d); Log("[FSR3] GPU: %ls", d.Description); }
@@ -268,6 +268,7 @@ static Image Readback(Gpu& g, Tex& t, UINT w, UINT h)
 
 int wmain(int argc, wchar_t** argv)
 {
+    SetConsoleOutputCP(CP_UTF8);   // 中文日志按 UTF-8 输出，避免流水线日志乱码
     fs::path inDir, outDir;
     int scale = 2;
     float sharpness = 0.2f;
@@ -280,31 +281,31 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--scale") { if (i + 1 < argc) scale = _wtoi(argv[++i]); }
         else if (a == L"--sharpness") { if (i + 1 < argc) sharpness = (float)_wtof(argv[++i]); }
     }
-    if (inDir.empty() || outDir.empty() || scale < 1) Fail("参数: --input <dir> --output <dir> --scale N [--sharpness 0..1]");
-    if (!fs::exists(inDir)) Fail("输入目录不存在");
+    if (inDir.empty() || outDir.empty() || scale < 1) Fail("usage: --input <dir> --output <dir> --scale N [--sharpness 0..1]");
+    if (!fs::exists(inDir)) Fail("input directory not found");
     fs::create_directories(outDir);
 
     std::vector<fs::path> files;
     for (auto& e : fs::directory_iterator(inDir))
         if (e.is_regular_file() && e.path().extension() == L".png") files.push_back(e.path());
     std::sort(files.begin(), files.end());
-    if (files.empty()) Fail("输入目录没有 PNG");
+    if (files.empty()) Fail("no PNG frames in input directory");
 
     Image first;
     InitWic();
-    if (!LoadPng(files[0].wstring(), first)) Fail("读取首帧失败");
+    if (!LoadPng(files[0].wstring(), first)) Fail("failed to load first frame");
     UINT rw = first.w, rh = first.h;
     UINT ow = rw * (UINT)scale, oh = rh * (UINT)scale;
-    Log("[FSR3] 输入 %ux%u -> 输出 %ux%u，共 %zu 帧", rw, rh, ow, oh, files.size());
+    Log("[FSR3] input %ux%u -> output %ux%u, frames=%zu", rw, rh, ow, oh, files.size());
 
     wchar_t exeDir[MAX_PATH]{}; GetModuleFileNameW(nullptr, exeDir, MAX_PATH);
     fs::path dir = fs::path(exeDir).parent_path();
     SetDllDirectoryW(dir.wstring().c_str());
     HMODULE loader = LoadLibraryW(L"amd_fidelityfx_loader_dx12.dll");
-    if (!loader) Fail("找不到 amd_fidelityfx_loader_dx12.dll");
+    if (!loader) Fail("amd_fidelityfx_loader_dx12.dll not found");
     ffxFunctions fn{};
     ffxLoadFunctions(&fn, loader);
-    if (!fn.CreateContext || !fn.Dispatch) Fail("FFX loader 导出缺失");
+    if (!fn.CreateContext || !fn.Dispatch) Fail("FFX loader exports missing");
 
     Gpu g{}; InitGpu(g);
 
@@ -338,8 +339,8 @@ int wmain(int argc, wchar_t** argv)
     for (auto& f : files)
     {
         Image img;
-        if (!LoadPng(f.wstring(), img)) { Log("[FSR3][WARN] 跳过 %ls", f.filename().c_str()); continue; }
-        if (img.w != rw || img.h != rh) Fail("帧尺寸不一致");
+        if (!LoadPng(f.wstring(), img)) { Log("[FSR3][WARN] skip %ls", f.filename().c_str()); continue; }
+        if (img.w != rw || img.h != rh) Fail("frame size mismatch");
         Upload(g, color, img.rgba.data(), rw * 4);
 
         g.alloc->Reset();
@@ -374,7 +375,7 @@ int wmain(int argc, wchar_t** argv)
 
         Image outImg = Readback(g, out, ow, oh);
         // 输出沿用输入帧文件名（00000001.png 起），保证与拆帧编号一致
-        if (!SavePng((outDir / f.filename()).wstring(), outImg)) Fail("写 PNG 失败");
+        if (!SavePng((outDir / f.filename()).wstring(), outImg)) Fail("failed to save PNG");
 
         idx++;
         if (idx % 10 == 0 || idx == (int)files.size())
@@ -382,6 +383,6 @@ int wmain(int argc, wchar_t** argv)
     }
 
     fn.DestroyContext(&ctx, nullptr);
-    Log("[FSR3] 完成 %d 帧", idx);
+    Log("[FSR3] done, frames=%d", idx);
     return 0;
 }
