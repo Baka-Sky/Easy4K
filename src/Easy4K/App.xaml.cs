@@ -95,6 +95,13 @@ public partial class App : Application
 
         var logger = new Logger();
         var gpu = new GpuDetector();
+        // TensorRT 需要 NVIDIA 显卡与驱动：非 N 卡机器上强制关闭并回写配置，
+        // 否则自检会因 torch_tensorrt 导入失败（No NVIDIA driver）阻止启动
+        if (app.UseTensorRt && !gpu.Detect().IsNvidia && orphanTask is null)
+        {
+            app.UseTensorRt = false;
+            settingsSvc.Save(app, toolCfg);
+        }
         var env = new EnvironmentDetector(tools, gpu);
         var videoDet = new VideoInfoDetector(tools);
         var runner = new ProcessRunner(logger);

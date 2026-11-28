@@ -140,6 +140,9 @@ public partial class MainViewModel : ObservableObject
 
         // 显卡信息先就绪：下面刷新模型列表要用到 DLSS 可用性（NVIDIA RTX / --force-dlss）
         _gpu = _env.Gpu;
+        // TensorRT 需要 NVIDIA 显卡与驱动：非 N 卡上清掉保存的开启状态，
+        // 否则启动自检会因 torch_tensorrt 导入失败（No NVIDIA driver）阻止进入
+        if (_useTensorRt && !_gpu.IsNvidia) _useTensorRt = false;
 
         // 「算法」下拉框要对齐到配置里保存的模型，否则启动后算法显示 Real-ESRGAN、模型却是别的引擎的
         _srEngineIndex = SrCatalog.FamilyIndexOf(_srModel);
@@ -763,9 +766,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _useTensorRt;
 
-    /// <summary>TensorRT 加速选项始终可勾选：缺 torch-tensorrt 或编译失败时由驱动自动回退普通推理，
-    /// 不再用「文件是否存在」直接禁用选项。</summary>
-    public bool TensorRtAvailable => true;
+    /// <summary>TensorRT 加速只有 NVIDIA 显卡与驱动具备时才能开启；
+    /// 非 N 卡机器上选项灰显，避免开启后自检因 torch_tensorrt 导入失败而卡住启动。</summary>
+    public bool TensorRtAvailable => _gpu.IsNvidia;
 
     public string TensorRtHint =>
         "开启后会在流水线第一步用 torch-tensorrt 编译模型；缺少 python-torch / torch-tensorrt 时启动自检不通过；编译失败会直接停止本次处理（不回退普通推理）。";
