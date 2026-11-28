@@ -132,7 +132,7 @@ public static class SrCatalog
             new Variant[]
             {
                 new("FSR 3.1", new[] { 2, 3, 4 }, "fsr3",
-                    "跨显卡通用，2x/3x/4x 可选；需要 Tools\\FSR31 运行库", 4),
+                    "跨显卡通用，2x/3x/4x 可选", 4),
             }),
 
         // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。

@@ -91,7 +91,7 @@ public static class VfiCatalog
             3,
             new Variant[]
             {
-                new("FSR 3.1", "fsr3_fg", "DX12 任意显卡；需要 Tools\\FSR31 运行库，2 倍插帧", 4),
+                new("FSR 3.1", "fsr3_fg", "DX12 任意显卡，2 倍插帧", 4),
             }),
 
         // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
