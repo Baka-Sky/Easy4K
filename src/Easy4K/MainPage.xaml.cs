@@ -93,10 +93,13 @@ public sealed partial class MainPage : Page
         // 「种类」必须对齐到配置里保存的补帧模型所属的族，否则选了 PyTorch 轨（RIFE / DRBA / GMFSS /
         // GIMM-VFI）重启后会掉回 NCNN 族，而回落的选中值还会把 DefaultIfModel 静默覆盖掉。
         var ifFamily = VfiCatalog.FamilyIndexOf(Vm.IfModel);
+        // 开启 TensorRT 且还没选模型：种类也不预选，等用户自己选
+        if (Vm.UseTensorRt && string.IsNullOrEmpty(Vm.IfModel)) ifFamily = -1;
         // 显卡拦截的兜底：配置里存的是 PyTorch 轨模型（依赖 CUDA / cupy，只有 N 卡能跑）但本机不可用
         // （A 卡 / 核显 / 没装 python-torch），启动时直接退回 NCNN-RIFE，否则还原出来的选择一跑就崩。
         // 下拉框的事件此时被抑制，走不到 OnIfEngineSelectionChanged 里的那层拦截，所以这里单独判一次。
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable
+        // 开启 TensorRT 时不做这层拦截：此时列表本身就只有 TensorRT 可加速的 PyTorch 轨。
+        if (EnforceGpuGating && !Vm.UseTensorRt && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable
             && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
             ifFamily = 0;
         // DLSS 补帧需要 NVIDIA RTX + NVEncC：配置里残留 DLSS 族时退回 NCNN
@@ -106,8 +109,7 @@ public sealed partial class MainPage : Page
         IfEngineCombo.ItemsSource = Vm.IfEngines.ToList();
         var ifVisible = IfVisibleIndexFromFamily(ifFamily);
         IfEngineCombo.SelectedIndex = ifVisible;
-        var ifFull = IfFamilyFromVisibleIndex(ifVisible);
-        Vm.IfEngineIndex = ifFull < 0 ? 0 : ifFull;
+        Vm.IfEngineIndex = IfFamilyFromVisibleIndex(ifVisible);
         _suppressIfEngineEvent = false;
         ReloadIfModelCombo();
 
@@ -157,8 +159,9 @@ public sealed partial class MainPage : Page
         // 下拉框可能只显示部分种类（开启 TensorRT 时），先换算成完整列表索引
         var familyIdx = IfFamilyFromVisibleIndex(idx);
         if (familyIdx < 0) return;
-        // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable
+        // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA。
+        // 开启 TensorRT 时不做这层拦截：列表本身只有 TensorRT 可加速的 PyTorch 轨，允许在 A 卡上看/选 UI。
+        if (EnforceGpuGating && !Vm.UseTensorRt && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable
             && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
         {
             await WarnTorchEngineNeedsNvidiaAsync();
@@ -292,10 +295,10 @@ public sealed partial class MainPage : Page
         SrEngineCombo.SelectedIndex = sr.Count > 0 ? Math.Clamp(Vm.SrEngineIndex, 0, sr.Count - 1) : -1;
         var iff = Vm.IfEngines.ToList();
         IfEngineCombo.ItemsSource = iff;
+        // IfEngineIndex = -1 表示「未选择种类」（开启 TensorRT 后的初始状态）
         var ifVisible = IfVisibleIndexFromFamily(Vm.IfEngineIndex);
         IfEngineCombo.SelectedIndex = iff.Count > 0 ? ifVisible : -1;
-        var ifFull = IfFamilyFromVisibleIndex(IfEngineCombo.SelectedIndex);
-        Vm.IfEngineIndex = ifFull < 0 ? 0 : ifFull;
+        Vm.IfEngineIndex = IfFamilyFromVisibleIndex(IfEngineCombo.SelectedIndex);
         _suppressSrEngineEvent = false;
         _suppressIfEngineEvent = false;
         if (sr.Count > 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
@@ -303,9 +306,10 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>完整列表里的种类索引 → 下拉框里的可见索引（开启 TensorRT 后下拉框只显示部分种类）；
-    /// 当前种类被过滤掉时退回第一项。</summary>
+    /// 当前种类被过滤掉时退回第一项；-1（未选择）保持未选择。</summary>
     private int IfVisibleIndexFromFamily(int familyIndex)
     {
+        if (familyIndex < 0) return -1;
         var label = VfiCatalog.At(familyIndex)?.Label;
         var visible = Vm.IfEngines.ToList();
         var idx = label is null ? -1 : visible.IndexOf(label);
@@ -384,7 +388,8 @@ public sealed partial class MainPage : Page
         var m = IfModelCombo.SelectedItem is string s ? s : "";
         // 兜底：PyTorch 轨版本（RIFE / DRBA / GMFSS / GIMM-VFI）依赖 CUDA/cupy，只有 NVIDIA 能跑。
         // 正常情况下「种类」那一级已经拦过，这里是防止别处直接改选中值绕过。
-        if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable
+        // 开启 TensorRT 时不做这层拦截：此时选项本身就是 TensorRT 专用，允许在 A 卡上查看 UI。
+        if (EnforceGpuGating && !Vm.UseTensorRt && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable
             && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
         {
             _ = WarnTorchModelNeedsNvidiaAsync(m);

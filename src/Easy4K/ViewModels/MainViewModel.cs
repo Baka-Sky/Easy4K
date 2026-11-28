@@ -874,8 +874,14 @@ public partial class MainViewModel : ObservableObject
         {
             SuperResolution = false;
             TurboMode = false;
-            // 开启后默认不预选补帧模型：可加速的只有 PyTorch 轨，先让用户自己选
+            // 开启后默认不预选补帧种类与模型：可加速的只有 PyTorch 轨，先让用户自己选
+            IfEngineIndex = -1;
             IfModel = "";
+        }
+        else if (IfEngineIndex < 0)
+        {
+            // 关闭 TensorRT：种类回到 NCNN-RIFE，模型由主页重建下拉框时按默认值恢复
+            IfEngineIndex = 0;
         }
         OnPropertyChanged(nameof(SrEnabledByTensorRt));
         OnPropertyChanged(nameof(SrPanelOpacity));
