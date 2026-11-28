@@ -450,6 +450,9 @@ public partial class MainViewModel : ObservableObject
     /// <summary>当前补帧模型是否是 FSR 3.1（只支持 ×2/×4）</summary>
     public bool IsFsrIfModel => VfiCatalog.IsFsrModel(IfModel);
 
+    /// <summary>倍率下拉选项：FSR 3.1 只有 ×2/×4，其他模型 ×2/×3/×4/×5</summary>
+    public IReadOnlyList<int> IfMultiplierOptions => IsFsrIfModel ? new[] { 2, 4 } : new[] { 2, 3, 4, 5 };
+
     /// <summary>「目标帧率」输入行是否显示：未选模型、v2/v3 老模型与 FSR 3.1 不支持手动帧率，整行隐藏</summary>
     public Microsoft.UI.Xaml.Visibility TargetFpsRowVis =>
         string.IsNullOrEmpty(IfModel) || IfMultiplierLocked || IsFsrIfModel
@@ -2414,6 +2417,7 @@ public partial class MainViewModel : ObservableObject
         RefreshIfMultiplierLock(value);
         // FSR 3.1 会限制倍率档位并禁用目标帧率：相关派生属性一起刷新
         OnPropertyChanged(nameof(IsFsrIfModel));
+        OnPropertyChanged(nameof(IfMultiplierOptions));
         OnPropertyChanged(nameof(TargetFpsActive));
         OnPropertyChanged(nameof(TargetFpsEnabled));
         OnPropertyChanged(nameof(TargetFpsRowVis));

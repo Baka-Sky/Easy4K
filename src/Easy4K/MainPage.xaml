@@ -236,12 +236,7 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="倍率" VerticalAlignment="Center" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"/>
-                                <ComboBox Grid.Column="1" x:Name="IfMultiplierCombo" SelectedItem="{x:Bind Vm.IfMultiplier, Mode=TwoWay}" IsEnabled="{x:Bind Vm.IfMultiplierEnabled, Mode=OneWay}" MinWidth="200" HorizontalAlignment="Stretch" Style="{StaticResource GlassComboBox}">
-                                    <x:Int32>2</x:Int32>
-                                    <x:Int32>3</x:Int32>
-                                    <x:Int32>4</x:Int32>
-                                    <x:Int32>5</x:Int32>
-                                </ComboBox>
+                                <ComboBox Grid.Column="1" x:Name="IfMultiplierCombo" ItemsSource="{x:Bind Vm.IfMultiplierOptions, Mode=OneWay}" SelectedItem="{x:Bind Vm.IfMultiplier, Mode=TwoWay}" IsEnabled="{x:Bind Vm.IfMultiplierEnabled, Mode=OneWay}" MinWidth="200" HorizontalAlignment="Stretch" Style="{StaticResource GlassComboBox}"/>
                             </Grid>
                             <!-- 目标帧率：填了它就以它为准（成片 fps 精确等于该值，避免 23.976×2=47.952 这种小数），
                                  下面那行会顺手算出实际比例与总帧数；填 0 = 回到上面的倍率 -->
