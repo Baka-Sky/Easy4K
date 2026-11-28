@@ -245,7 +245,10 @@ public sealed class ProcessingOrchestrator
         st.DlssPending = (ctx.Options.SuperResolution && SrCatalog.IsDlss(ctx.SrModel))
                       || (ctx.Options.Interpolation && VfiCatalog.IsDlssModel(ctx.IfModel));
         if (st.DlssPending && ctx.Settings.TurboMode)
-            _logger.Warn("DLSS 超分/补帧为整段视频级处理，本次忽略涡轮模式（按普通流水线执行）");
+        {
+            Fail("涡轮模式与 DLSS 视频级处理不兼容：请关闭涡轮模式或更换模型（不会自动忽略涡轮）");
+            return null;
+        }
         if (st.DlssPending)
         {
             if (!ctx.Gpu.SupportsHdr || !ctx.Tools.NvEncExists)
@@ -425,9 +428,9 @@ public sealed class ProcessingOrchestrator
                 var accel = DetectUsableHwAccel(ctx, TierExe(ctx, rangeTier));
                 if (accel is null)
                 {
-                    _logger.Warn("硬件解码实际不可用（试解码失败），分段拆帧改用 CPU"
-                        + (string.IsNullOrEmpty(_hwAccelProbeFailReason) ? "" : $"：{_hwAccelProbeFailReason}"));
-                    rangeUseGpu = false;
+                    ct.ThrowIfCancellationRequested();
+                    Fail("硬件解码不可用（已开启 GPU 加速）：" + (_hwAccelProbeFailReason ?? "试解码失败"));
+                    return false;
                 }
                 else
                 {
@@ -453,11 +456,16 @@ public sealed class ProcessingOrchestrator
                         if (rangeUseGpu && !rangeHwFellBack && ContainsHwAccelFailure(line))
                         {
                             rangeHwFellBack = true;
-                            _logger.Warn("硬件解码初始化失败，分段拆帧已回退 CPU 解码（阶段标识同步改为 CPU 处理）");
+                            _logger.Error("硬件解码初始化失败（GPU 加速已开启），不会自动回退 CPU");
                         }
                     });
                 if (rangeExit == 0)
                 {
+                    if (rangeUseGpu && rangeHwFellBack)
+                    {
+                        Fail("硬件解码未生效（驱动静默回退软件解码），已停止处理");
+                        return false;
+                    }
                     break;
                 }
 
@@ -508,9 +516,9 @@ public sealed class ProcessingOrchestrator
             var accel = DetectUsableHwAccel(ctx, TierExe(ctx, tier));
             if (accel is null)
             {
-                _logger.Warn("硬件解码实际不可用（试解码失败），本次拆帧改用 CPU"
-                    + (string.IsNullOrEmpty(_hwAccelProbeFailReason) ? "" : $"：{_hwAccelProbeFailReason}"));
-                useGpu = false;
+                ct.ThrowIfCancellationRequested();
+                Fail("硬件解码不可用（已开启 GPU 加速）：" + (_hwAccelProbeFailReason ?? "试解码失败"));
+                return false;
             }
             else
             {
@@ -534,14 +542,16 @@ public sealed class ProcessingOrchestrator
                     if (useGpu && !hwFellBack && ContainsHwAccelFailure(line))
                     {
                         hwFellBack = true;
-                        _logger.Warn("硬件解码初始化失败，本次拆帧已回退 CPU 解码（阶段标识同步改为 CPU 处理）");
+                        _logger.Error("硬件解码初始化失败（GPU 加速已开启），不会自动回退 CPU");
                     }
                 });
             if (exit == 0)
             {
-                // -hwaccel auto 在硬件解码器不可用时会静默回退软件解码（进程仍正常退出）
                 if (useGpu && hwFellBack)
-                    _logger.Warn("GPU 解码未生效（未检测到可用硬件解码器），本次拆帧实际使用 CPU");
+                {
+                    Fail("硬件解码未生效（驱动静默回退软件解码），已停止处理");
+                    return false;
+                }
                 break;
             }
 
@@ -580,13 +590,8 @@ public sealed class ProcessingOrchestrator
     /// <summary>崩溃后降档：新版 → CPU。返回 false 表示已无档可降（本例失败）。</summary>
     private bool DowngradeTier(ProcessingContext ctx, ref FfmpegTier tier)
     {
-        if (tier == FfmpegTier.New)
-        {
-            tier = FfmpegTier.Cpu;
-            _logger.Warn("FFmpeg 处理失败，本例改用 CPU 处理");
-            return true;
-        }
-
+        // 用户没有选择 CPU，任何硬件失败都必须直接停止，不得静默回退
+        _logger.Error("FFmpeg 处理失败；不会自动回退 CPU，已停止本次处理");
         return false;
     }
 
@@ -1275,11 +1280,13 @@ public sealed class ProcessingOrchestrator
         // 无人值守场景（处理前测试/自动测试）没有回调，保持历史行为自动升级 GPU。
         if (exit != 0 && cpu && _lastStderr.Contains("invalid gpu device", StringComparison.OrdinalIgnoreCase))
         {
-            var useGpu = true;
-            if (ctx.OnSrCpuIncompatibleAsync is not null)
-                useGpu = await ctx.OnSrCpuIncompatibleAsync(ctx.SrModel);
-            else
-                _logger.Warn($"超分模型 {ctx.SrModel} 不支持 CPU 推理（realesrgan-ncnn 无 CPU 后端），自动改为 GPU 处理");
+            if (ctx.OnSrCpuIncompatibleAsync is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                Fail($"超分模型 {ctx.SrModel} 不支持 CPU 推理（realesrgan-ncnn 无 CPU 后端），已停止处理（不会自动改用 GPU）");
+                return false;
+            }
+            var useGpu = await ctx.OnSrCpuIncompatibleAsync(ctx.SrModel);
 
             if (!useGpu)
             {
@@ -1436,30 +1443,17 @@ public sealed class ProcessingOrchestrator
         {
             var selectedGpu = Math.Clamp(ctx.Settings.PipelineGpuIndex, 0, 8);
             var why = exit != 0 ? $"退出码 {exit}" : "一帧未产出";
-            for (var gpuIndex = 0; gpuIndex <= 2; gpuIndex++)
-            {
-                if (gpuIndex == selectedGpu) continue;   // 用户指定的设备已经试过，不重复
-                _logger.Warn($"补帧：GPU {selectedGpu} 未能启动（{why}），切换至 GPU {gpuIndex} 重试");
-                await CleanPartialOutputAsync(ifFrames, ProcessStage.Interpolating, "补帧中", ct);
-                var argsGpu = RifeCommandBuilder.Build(inputDirForIf, ifFrames, ctx.IfModel, ctx.IfMultiplier,
-                    ifTarget, jThreads, ctx.Settings.LowerQualityForVram, useCpu: cpu, gpuIndex: gpuIndex);
-                _logger.Command($"rife-ncnn-vulkan {argsGpu}（切换至 GPU {gpuIndex} 重试）");
-                exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中", ifTarget,
-                    ctx.Tools.RifeExe, argsGpu, ifFrames, ct);
-                if (CountFrames(ifFrames) > 0) break;
-            }
+            ct.ThrowIfCancellationRequested();
+            Fail($"补帧启动失败：GPU {selectedGpu} 未产出任何帧（{why}），已停止处理（不会自动切换显卡）");
+            return false;
         }
 
         // BUG-04：rife-v4.25/v4.26 命令行版会报 "layer MemoryData not exists" → 回退 v4.6
         if (!useTorch && exit != 0 && _lastStderr.Contains("MemoryData not exists", StringComparison.OrdinalIgnoreCase))
         {
-            _logger.Warn($"模型 {ctx.IfModel} 不被命令行版支持，已因硬件原因回退至 rife-v4.6");
-            await CleanPartialOutputAsync(ifFrames, ProcessStage.Interpolating, "补帧中", ct);
-            var args2 = RifeCommandBuilder.Build(inputDirForIf, ifFrames, "rife-v4.6", ctx.IfMultiplier, ifTarget, jThreads, ctx.Settings.LowerQualityForVram, useCpu: cpu,
-                gpuIndex: Math.Clamp(ctx.Settings.PipelineGpuIndex, 0, 8));
-            _logger.Command($"rife-ncnn-vulkan {args2}（因硬件原因回退至v4.6）");
-            exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中(因硬件原因回退至v4.6)", ifTarget,
-                ctx.Tools.RifeExe, args2, ifFrames, ct);
+            ct.ThrowIfCancellationRequested();
+            Fail($"模型 {ctx.IfModel} 不被当前 rife-ncnn-vulkan 支持（MemoryData not exists），已停止处理（不会自动换成 rife-v4.6）");
+            return false;
         }
         if (exit != 0)
         {
@@ -2961,7 +2955,7 @@ public sealed class ProcessingOrchestrator
             var svc = await SiameseDedupService.WarmupAsync(modelPath, ct);
             if (svc is null)
             {
-                _logger.Warn($"帧去重：未找到 AI 模型 {modelPath}，本次回退四阶判决");
+                Fail($"帧去重：未找到 AI 模型 {modelPath}，已停止处理（不会自动回退四阶判决）");
                 return null;
             }
             _logger.Info($"帧去重：AI 模型预热完成（{svc.Provider} — {Path.GetFileName(svc.ModelPath)}）");
@@ -2970,7 +2964,7 @@ public sealed class ProcessingOrchestrator
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            _logger.Warn($"帧去重：AI 模型预热失败（{ex.Message}），本次回退四阶判决");
+            Fail($"帧去重：AI 模型预热失败（{ex.Message}），已停止处理（不会自动回退四阶判决）");
             return null;
         }
     }
@@ -3020,6 +3014,7 @@ public sealed class ProcessingOrchestrator
             // 否则第一帧判决会愣在那儿，用户看到的是"进度条不动"。
             // 模型缺失/加载失败时返回 null，本次回退四阶判决器，不影响正常出片。
             var ai = await WarmupDedupAiAsync(ctx, ct);
+            if (ai is null) throw new InvalidOperationException("帧去重：AI 模型不可用，已停止处理");
 
             void ReportDedup(FrameDedupService.AnalysisProgress pr)
             {
@@ -3181,8 +3176,8 @@ public sealed class ProcessingOrchestrator
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            _logger.Warn($"帧去重失败，本次按不去重继续：{ex.Message}");
-            return 0;
+            Fail($"帧去重失败，已停止处理（不会按不去重继续）：{ex.Message}");
+            throw;
         }
     }
 
