@@ -340,7 +340,8 @@ public partial class MainViewModel : ObservableObject
     private int _srEngineIndex;
 
     /// <summary>超分算法名称（UI「算法」下拉框用）</summary>
-    public IReadOnlyList<string> SrEngines => SrCatalog.FamilyLabels;
+    /// <summary>开启 TensorRT 时超分没有可加速的模型，列表为空（全部隐藏）</summary>
+    public IReadOnlyList<string> SrEngines => UseTensorRt ? Array.Empty<string>() : SrCatalog.FamilyLabels;
 
     /// <summary>当前算法的整体说明（面板右下角兜底文案）</summary>
     public string SrFamilyScene => SrCatalog.At(SrEngineIndex)?.Scene ?? "";
@@ -856,8 +857,12 @@ public partial class MainViewModel : ObservableObject
         _app.UseTensorRt = value;
         _settings.Save(_app, _pathConfig);
         _logger.Info(value
-            ? "已开启 TensorRT 加速：PyTorch 轨补帧将尝试用 torch-tensorrt 编译模型（首次较慢，失败自动回退）"
+            ? "已开启 TensorRT 加速：仅保留 PyTorch 轨补帧；模型编译失败会直接停止"
             : "已关闭 TensorRT 加速：PyTorch 轨补帧使用普通推理");
+        // 通知 UI 重建「种类/算法」下拉框，并刷新模型列表
+        OnPropertyChanged(nameof(SrEngines));
+        OnPropertyChanged(nameof(IfEngines));
+        RefreshSrModels();
     }
 
     partial void OnUseCpuProcessingChanged(bool value)
@@ -2501,6 +2506,8 @@ public partial class MainViewModel : ObservableObject
     /// 避免列出选了也跑不了的模型。</summary>
     private void RefreshSrModels()
     {
+        // TensorRT 只加速 PyTorch 轨补帧：开启时超分模型全部隐藏
+        if (UseTensorRt) { SrModels.Clear(); return; }
         var prev = SrModel;
         SrModels.Clear();
         foreach (var m in SrCatalog.ModelsFor(SrEngineIndex, SrScale))
@@ -2536,7 +2543,7 @@ public partial class MainViewModel : ObservableObject
     private int _ifEngineIndex;
 
     /// <summary>补帧种类名称（UI「种类」下拉框用）</summary>
-    public IReadOnlyList<string> IfEngines => VfiCatalog.FamilyLabels;
+    public IReadOnlyList<string> IfEngines => UseTensorRt ? VfiCatalog.TensorRtFamilyLabels : VfiCatalog.FamilyLabels;
 
     /// <summary>当前种类的整体说明（面板右下角兜底文案）</summary>
     public string IfFamilyScene => VfiCatalog.At(IfEngineIndex)?.Scene ?? "";
@@ -2567,6 +2574,8 @@ public partial class MainViewModel : ObservableObject
         }
         var family = VfiCatalog.At(IfEngineIndex);
         if (family is null) return Array.Empty<string>();
+        // 开启 TensorRT 时只保留支持加速的种类（PyTorch 轨补帧）
+        if (UseTensorRt && !family.SupportsTensorRt) return Array.Empty<string>();
 
         // DLSS 族按显卡代际过滤（DLSS 3→RTX20+、4→RTX40+、5→RTX50+）；其它族 MinSeries=0 不受影响
         var variants = family.Variants;

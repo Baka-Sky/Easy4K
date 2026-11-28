@@ -25,6 +25,9 @@ public static class SrCatalog
 
         /// <summary>该模型要求的最低 RTX 系列（0 = 无要求；20/40/50 分别对应 RTX 20/40/50）</summary>
         public bool SupportsGpu(int series) => MinSeries <= 0 || series <= 0 || series >= MinSeries;
+
+        /// <summary>是否支持 TensorRT 加速（超分目前没有任何 TensorRT 模型）</summary>
+        public bool SupportsTensorRt => false;
     }
 
     /// <summary>一个超分算法（「种类」下拉框里的一项 = 一个引擎）</summary>
@@ -52,7 +55,17 @@ public static class SrCatalog
                 new("realesrgan-x4plus", new[] { 4 }, "-n realesrgan-x4plus -s 4",
                     "实拍 4x，纹理保守、不易出鬼影", 3),
                 new("realesrgan-x4plus-anime", new[] { 4 }, "-n realesrgan-x4plus-anime -s 4",
+
                     "动漫 4x，色块更纯净", 3),
+            }),
+
+        new("FSR（DX12，动漫/实拍通用）", "fsr3",
+            "A/N/Intel 通用 · AMD FidelityFX 时域放大 · 逐帧调用 Fsr3Upscaler.exe",
+            3,
+            new Variant[]
+            {
+                new("FSR 3.1", new[] { 2, 3, 4 }, "fsr3",
+                    "跨显卡通用，2x/3x/4x 可选", 4),
             }),
 
         new("Real-CUGAN（ncnn，动漫）", "cugan",
@@ -126,14 +139,6 @@ public static class SrCatalog
 
         // FSR 3.1 超分：AMD FidelityFX 时域放大，DX12 后端，A/N/Intel 显卡通用。
         // 离线逐帧没有运动矢量，工具侧用零 MV + 每帧 reset，等价空域放大（不会拖影）。
-        new("FSR（DX12，动漫/实拍通用）", "fsr3",
-            "A/N/Intel 通用 · AMD FidelityFX 时域放大 · 逐帧调用 Fsr3Upscaler.exe",
-            3,
-            new Variant[]
-            {
-                new("FSR 3.1", new[] { 2, 3, 4 }, "fsr3",
-                    "跨显卡通用，2x/3x/4x 可选", 4),
-            }),
 
         // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。
         // NVEncC/NGX 本身不区分 DLSS 代数，这里把 3/4/5 映射为 VSR 质量档（2/3/4）：

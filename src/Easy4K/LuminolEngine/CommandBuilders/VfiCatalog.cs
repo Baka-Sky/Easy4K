@@ -24,6 +24,9 @@ public static class VfiCatalog
         /// <summary>是否属于 PyTorch 轨（依赖 CUDA / cupy，仅 NVIDIA 显卡可用）</summary>
         public bool IsTorch => DriverKey.Length > 0 && !IsDlss && !IsFsr;
 
+        /// <summary>是否支持 TensorRT 加速（当前只有 PyTorch 轨补帧）</summary>
+        public bool SupportsTensorRt => IsTorch;
+
         /// <summary>该模型要求的最低 RTX 系列（0 = 无要求）</summary>
         public bool SupportsGpu(int series) => MinSeries <= 0 || series <= 0 || series >= MinSeries;
     }
@@ -34,6 +37,9 @@ public static class VfiCatalog
     {
         /// <summary>该族是否整族都属 PyTorch 轨；模型列表是动态扫目录的族按非 PyTorch 处理</summary>
         public bool IsTorch => Variants.Count > 0 && Variants.All(v => v.IsTorch);
+
+        /// <summary>该族是否有支持 TensorRT 的模型</summary>
+        public bool SupportsTensorRt => Variants.Any(v => v.SupportsTensorRt);
     }
 
     /// <summary>种类顺序即 UI 顺序：ncnn 打头（全显卡可用），其后依次是 PyTorch 各模型族</summary>
@@ -43,6 +49,15 @@ public static class VfiCatalog
             "全显卡通用 · 速度最快 · 显存占用低；画质略逊于 PyTorch 版 RIFE",
             3,
             Array.Empty<Variant>()),
+
+        new("FSR（DX12，全显卡通用）",
+            "A/N/Intel 通用 · FSR 3.1 Frame Generation · 仅支持 2 倍补帧",
+            3,
+            new Variant[]
+            {
+                new("FSR 3.1", "fsr3_fg", "DX12 任意显卡，2 倍插帧", 4),
+            }),
+
 
         new("RIFE（PyTorch，仅 NVIDIA）",
             "实拍为主 · 通用性最好 · 速度快；动漫表现一般",
@@ -86,14 +101,6 @@ public static class VfiCatalog
                 new("GIMM-VFI-F",   "gimm_f",   "FlowFormer 主干，无感知增强（指标向）", 3),
             }),
 
-        new("FSR（DX12，全显卡通用）",
-            "A/N/Intel 通用 · FSR 3.1 Frame Generation · 仅支持 2 倍补帧",
-            3,
-            new Variant[]
-            {
-                new("FSR 3.1", "fsr3_fg", "DX12 任意显卡，2 倍插帧", 4),
-            }),
-
         // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
         // NVOF 光流本身不区分 DLSS 代数，3/4/5 只是 UI 上统一的选择项，实际执行同一套 FRUC。
         new("DLSS（NVOF FRUC，仅 NVIDIA RTX）",
@@ -106,6 +113,10 @@ public static class VfiCatalog
                 new("DLSS 5", "dlss5_fruc", "DLSS 5：NVOF FRUC 整段补帧；需要 RTX 50 及以上", 5, 50),
             }),
     };
+
+    /// <summary>开启 TensorRT 时可见的种类（只有 PyTorch 轨补帧）</summary>
+    public static IReadOnlyList<string> TensorRtFamilyLabels { get; } =
+        Families.Where(f => f.SupportsTensorRt).Select(f => f.Label).ToList();
 
     /// <summary>「种类」下拉框的显示文本</summary>
     public static IReadOnlyList<string> FamilyLabels { get; } =

@@ -271,6 +271,28 @@ public sealed partial class MainPage : Page
     {
         if (e.PropertyName == nameof(Vm.IfModel))
             Vm.RefreshIfMultiplierLock(Vm.IfModel);
+        // 勾选/取消 TensorRT 会改变可用的「种类/算法」，这里重建下拉框
+        if (e.PropertyName == nameof(Vm.UseTensorRt))
+            RebuildEngineCombos();
+    }
+
+    /// <summary>按当前 TensorRT 状态重建「种类/算法」下拉框，并同步模型列表。</summary>
+    private void RebuildEngineCombos()
+    {
+        if (!DispatcherQueue.HasThreadAccess) { DispatcherQueue.TryEnqueue(RebuildEngineCombos); return; }
+        _suppressSrEngineEvent = true;
+        _suppressIfEngineEvent = true;
+        var sr = Vm.SrEngines.ToList();
+        SrEngineCombo.ItemsSource = sr;
+        SrEngineCombo.SelectedIndex = sr.Count > 0 ? Math.Clamp(Vm.SrEngineIndex, 0, sr.Count - 1) : -1;
+        var iff = Vm.IfEngines.ToList();
+        IfEngineCombo.ItemsSource = iff;
+        IfEngineCombo.SelectedIndex = iff.Count > 0 ? Math.Clamp(Vm.IfEngineIndex, 0, iff.Count - 1) : -1;
+        Vm.IfEngineIndex = IfEngineCombo.SelectedIndex < 0 ? 0 : IfEngineCombo.SelectedIndex;
+        _suppressSrEngineEvent = false;
+        _suppressIfEngineEvent = false;
+        if (sr.Count > 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
+        ReloadIfModelCombo();
     }
 
     /// <summary>单文件「精度」下拉框：CPU 处理模式下不能选 fp16（FP16 权重包只能在 GPU 上跑）。
