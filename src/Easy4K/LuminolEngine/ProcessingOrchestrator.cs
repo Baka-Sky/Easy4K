@@ -1194,18 +1194,76 @@ public sealed class ProcessingOrchestrator
         }
 
         var mult = st.IfMult == 4 ? 4 : 2;
-        _logger.Info($"FSR 3.1 补帧开始: {ctx.IfModel} ×{mult}（DX12，任意显卡）");
-        var args = $"--fg --input \"{inputDir}\" --output \"{st.IfFrames}\" --multiplier {mult}";
-        _logger.Command($"{Path.GetFileName(exe)} {args}");
-        var exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中",
-            st.IfTarget, exe, args, st.IfFrames, ct);
-        if (exit != 0)
+        var exeName = Path.GetFileName(exe);
+        var outFrames = st.IfFrames;
+
+        if (mult == 4)
         {
-            ct.ThrowIfCancellationRequested();
-            Fail("FSR 3.1 补帧失败");
-            return false;
+            // FSR3 FG 原生只有 2x：先跑一遍得到 2x 序列，再对 2x 序列跑一遍得到 4x。
+            // 分两段独立执行（而不是让工具内部串），进度才能按中间目录/输出目录的帧数实时前进。
+            var midDir = outFrames + "_2x_tmp";
+            try { if (Directory.Exists(midDir)) Directory.Delete(midDir, true); } catch { }
+
+            var midCount = st.TotalFrames * 2L;
+            var finalCount = st.TotalFrames * 4L;
+            // 4K PNG 实测约 2MB/帧；按 0.35 字节/像素保守估计
+            var bytesPerFrame = (long)((double)st.OutWidth * st.OutHeight * 3 * 0.35);
+            var needBytes = (midCount + finalCount) * bytesPerFrame;
+            try
+            {
+                var drive = new DriveInfo(Path.GetPathRoot(outFrames)!);
+                if (drive.AvailableFreeSpace < (long)(needBytes * 1.15))
+                {
+                    Fail($"FSR 3.1 4x 补帧磁盘空间不足：预计需要约 {needBytes / 1024.0 / 1024 / 1024:0.0} GB"
+                        + $"（含 2x 中间帧），当前可用 {drive.AvailableFreeSpace / 1024.0 / 1024 / 1024:0.0} GB。"
+                        + "请清理磁盘或改用 ×2。");
+                    return false;
+                }
+                _logger.Info($"FSR 3.1 ×4 预计额外占用约 {needBytes / 1024.0 / 1024 / 1024:0.0} GB（2x 中间帧 + 4x 输出）");
+            }
+            catch { }
+
+            _logger.Info($"FSR 3.1 补帧 ×4 第 1/2 遍：生成 2x 中间序列（{midCount} 帧）");
+            var args1 = $"--fg --input \"{inputDir}\" --output \"{midDir}\" --multiplier 2";
+            _logger.Command($"{exeName} {args1}");
+            var exit1 = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中（4x 第 1 遍）",
+                midCount, exe, args1, midDir, ct);
+            if (exit1 != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                Fail("FSR 3.1 补帧（4x 第 1 遍）失败");
+                return false;
+            }
+
+            _logger.Info($"FSR 3.1 补帧 ×4 第 2/2 遍：生成 4x 序列（{finalCount} 帧）");
+            var args2 = $"--fg --input \"{midDir}\" --output \"{outFrames}\" --multiplier 2";
+            _logger.Command($"{exeName} {args2}");
+            var exit2 = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中（4x 第 2 遍）",
+                finalCount, exe, args2, outFrames, ct);
+            try { Directory.Delete(midDir, true); } catch { }
+            if (exit2 != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                Fail("FSR 3.1 补帧（4x 第 2 遍）失败");
+                return false;
+            }
         }
-        _logger.Success($"补帧完成: {CountFrames(st.IfFrames)} 帧");
+        else
+        {
+            _logger.Info($"FSR 3.1 补帧开始: {ctx.IfModel} ×2（DX12，任意显卡）");
+            var args = $"--fg --input \"{inputDir}\" --output \"{outFrames}\" --multiplier 2";
+            _logger.Command($"{exeName} {args}");
+            var exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中",
+                st.IfTarget, exe, args, outFrames, ct);
+            if (exit != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                Fail("FSR 3.1 补帧失败");
+                return false;
+            }
+        }
+
+        _logger.Success($"补帧完成: {CountFrames(outFrames)} 帧");
         return true;
     }
 

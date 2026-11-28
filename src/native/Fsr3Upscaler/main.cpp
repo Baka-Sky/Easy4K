@@ -602,32 +602,12 @@ int wmain(int argc, wchar_t** argv)
         ffxLoadFunctions(&fn, loader);
         if (!fn.CreateContext || !fn.Dispatch || !fn.Configure) Fail("FFX loader exports missing");
         Gpu g{}; InitGpu(g);
-        // FSR3 Frame Generation 原生只有 2x；4x = 先跑一遍得到 2x 序列，再对 2x 序列跑一遍
-        if (multiplier == 2)
-            return RunFrameGeneration(g, fn, files, outDir, 2);
-        if (multiplier == 4)
+        if (multiplier != 2)
         {
-            fs::path tmp = outDir; tmp += L"_2x_tmp";
-            std::error_code ec;
-            fs::remove_all(tmp, ec);
-            fs::create_directories(tmp, ec);
-            Log("[FSR3] 4x pass 1/2: %zu real frames -> 2x", files.size());
-            int rc = RunFrameGeneration(g, fn, files, tmp, 2);
-            if (rc != 0) { fs::remove_all(tmp, ec); return rc; }
-
-            std::vector<fs::path> mid;
-            for (auto& e : fs::directory_iterator(tmp))
-                if (e.is_regular_file() && e.path().extension() == L".png") mid.push_back(e.path());
-            std::sort(mid.begin(), mid.end());
-            if (mid.empty()) { fs::remove_all(tmp, ec); Fail("4x pass 1 produced no frames"); }
-            Log("[FSR3] 4x pass 2/2: %zu frames -> 4x", mid.size());
-
-            rc = RunFrameGeneration(g, fn, mid, outDir, 2);
-            fs::remove_all(tmp, ec);
-            return rc;
+            printf("[FSR3][ERROR] frame generation supports 2x only (requested %dx)\n", multiplier);
+            return 1;
         }
-        printf("[FSR3][ERROR] frame generation supports 2x/4x only (requested %dx)\n", multiplier);
-        return 1;
+        return RunFrameGeneration(g, fn, files, outDir, 2);
     }
 
     Image first;
