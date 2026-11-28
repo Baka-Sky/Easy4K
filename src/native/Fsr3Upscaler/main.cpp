@@ -311,7 +311,9 @@ static HWND MakeHiddenWindow(UINT w, UINT h)
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"Easy4KFsr3Fg";
     RegisterClassW(&wc);
-    HWND win = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 0, 0, (int)w, (int)h,
+    // 放到屏幕外且不激活：交换链仍可 Present，但用户看不到窗口
+    HWND win = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP,
+                               -32000, -32000, (int)w, (int)h,
                                nullptr, nullptr, wc.hInstance, nullptr);
     ShowWindow(win, SW_SHOWNOACTIVATE);
     return win;
