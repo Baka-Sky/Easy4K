@@ -485,6 +485,9 @@ static int RunFrameGeneration(Gpu& g, ffxFunctions& fn, const std::vector<fs::pa
             swprintf_s(name, L"%08d.png", outIdx);
             if (!SavePng((outDir / name).wstring(), interpImg)) Fail("save interp PNG failed");
         }
+        // 立即释放本帧截取的纹理，否则长视频会按「帧数 × 1080p」累积显存
+        for (auto& ft : cap.frames) if (ft.res) { ft.res->Release(); ft.res = nullptr; }
+        cap.frames.clear();
 
         outIdx++;
         wchar_t name[64];
