@@ -2443,11 +2443,19 @@ public partial class MainViewModel : ObservableObject
         if (oldModel)
         {
             if (IfMultiplier != 2) IfMultiplier = 2;
+            if (TargetFps > 0) TargetFps = 0;   // 目标帧率输入行已隐藏，清掉旧值避免留下"已忽略"提示
             return;
         }
         // FSR 3.1 Frame Generation 原生只有 2x；4x 由两次 2x 串联得到，3x/5x 不支持
-        if (VfiCatalog.IsFsrModel(model) && IfMultiplier != 2 && IfMultiplier != 4)
-            IfMultiplier = 2;
+        if (VfiCatalog.IsFsrModel(model))
+        {
+            if (IfMultiplier != 2 && IfMultiplier != 4) IfMultiplier = 2;
+            if (TargetFps > 0) TargetFps = 0;   // 同上：FSR 不支持目标帧率
+        }
+        else if (string.IsNullOrEmpty(model) && TargetFps > 0)
+        {
+            TargetFps = 0;                       // 未选模型（如开启 TensorRT 后）也不保留手动帧率
+        }
     }
 
     partial void OnSrModelChanged(string value)
