@@ -363,9 +363,10 @@ public sealed partial class MainPage : Page
         IfModelCombo.ItemsSource = models.ToList();
 
         // 选中规则：优先保留当前已选模型（切页重建时用户的选择不丢）；
-        // 其次配置里的默认模型；列表为空则保持占位符
+        // 其次配置里的默认模型；列表为空则保持占位符。
+        // 开启 TensorRT 时默认不预选模型（用户自己选），避免直接落到某个版本上
         string selected = "";
-        if (models.Count > 0)
+        if (models.Count > 0 && !(Vm.UseTensorRt && string.IsNullOrEmpty(Vm.IfModel)))
         {
             selected = models.Contains(Vm.IfModel) ? Vm.IfModel
                 : models.Contains(Vm.DefaultIfModel) ? Vm.DefaultIfModel

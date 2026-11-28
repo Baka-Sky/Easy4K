@@ -481,6 +481,9 @@ public partial class MainViewModel : ObservableObject
     /// <summary>补帧模型（当前「种类」下的某个版本，取值见 VfiCatalog）</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IfSceneText))]
+    [NotifyPropertyChangedFor(nameof(CanStart))]
+    [NotifyPropertyChangedFor(nameof(CanStartReason))]
+    [NotifyPropertyChangedFor(nameof(StartBlockReasonVis))]
     private string _ifModel = "";
 
     // ===================== 音频设置 =====================
@@ -871,6 +874,8 @@ public partial class MainViewModel : ObservableObject
         {
             SuperResolution = false;
             TurboMode = false;
+            // 开启后默认不预选补帧模型：可加速的只有 PyTorch 轨，先让用户自己选
+            IfModel = "";
         }
         OnPropertyChanged(nameof(SrEnabledByTensorRt));
         OnPropertyChanged(nameof(SrPanelOpacity));
@@ -1434,6 +1439,7 @@ public partial class MainViewModel : ObservableObject
             && !string.IsNullOrWhiteSpace(OutputRoot)
             && !string.IsNullOrWhiteSpace(TempRoot)
             && SceneGuardToolsReady
+            && (!Interpolation || !string.IsNullOrEmpty(IfModel))
             && (HasExternalFrames || (Video is not null && Video.IsValid && File.Exists(InputVideo))));
 
     /// <summary>开启转场保护且勾选补帧时，必须已有 scene_detect.py 与 python-torch，否则不允许开始</summary>
@@ -1447,6 +1453,8 @@ public partial class MainViewModel : ObservableObject
             // 遥控远端时，能否开始由远端决定
             if (LuminolEngine.RemoteControl.RemoteSession.IsActive) return LuminolEngine.RemoteControl.RemoteSession.Current!.CanStartReason;
             if (IsProcessing) return "";
+            // 开启 TensorRT 后默认不预选补帧模型：未选模型不允许开始
+            if (Interpolation && string.IsNullOrEmpty(IfModel)) return "补帧已勾选，请先选择补帧模型";
             if (string.IsNullOrWhiteSpace(TempRoot)) return "请先选择临时目录";
             if (string.IsNullOrWhiteSpace(OutputRoot)) return "请先选择输出目录";
             if (!SceneGuardToolsReady)
@@ -2376,7 +2384,8 @@ public partial class MainViewModel : ObservableObject
     {
         // v2/v3 老模型仅支持 2 倍补帧：锁定倍率并强制 x2；模型即时保存到配置
         RefreshIfMultiplierLock(value);
-        _app.DefaultIfModel = value;
+        // 开启 TensorRT 后会把模型清空等用户重选，别把空值覆盖掉配置里的默认模型
+        if (!string.IsNullOrEmpty(value)) _app.DefaultIfModel = value;
         _settings.Save(_app, _pathConfig);
         UpdateWarnings();
     }
