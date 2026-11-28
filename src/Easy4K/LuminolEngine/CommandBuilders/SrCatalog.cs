@@ -138,7 +138,7 @@ public static class SrCatalog
         // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。
         // NVEncC/NGX 本身不区分 DLSS 代数，这里把 3/4/5 映射为 VSR 质量档（2/3/4）：
         // DLSS 3 = 速度优先、DLSS 4 = 均衡、DLSS 5 = 质量优先。
-        new("DLSS（NVIDIA RTX，视频级 VSR）", "dlss",
+        new("DLSS（NGX VSR，仅 NVIDIA RTX）", "dlss",
             "NVIDIA RTX 专用 · 合并后由 NVEncC NGX VSR 整段重建；A 卡 / 核显无法使用",
             4,
             new Variant[]

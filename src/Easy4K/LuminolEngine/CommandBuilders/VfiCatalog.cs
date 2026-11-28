@@ -96,7 +96,7 @@ public static class VfiCatalog
 
         // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
         // NVOF 光流本身不区分 DLSS 代数，3/4/5 只是 UI 上统一的选择项，实际执行同一套 FRUC。
-        new("DLSS（NVIDIA RTX，NVOF FRUC）",
+        new("DLSS（NVOF FRUC，仅 NVIDIA RTX）",
             "NVIDIA RTX 专用 · 合并后由 NVEncC 光流 FRUC 整段补帧；A 卡 / 核显无法使用",
             4,
             new Variant[]
