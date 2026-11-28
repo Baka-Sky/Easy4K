@@ -281,6 +281,13 @@ public sealed class ProcessingOrchestrator
             else if (ctx.IfMultiplier != 2)
                 _logger.Warn($"模型 {ctx.IfModel} 仅支持 2 倍补帧，本次已按 x2 处理");
         }
+        // FSR 3.1 Frame Generation 当前只做 2 倍插帧
+        if (VfiCatalog.IsFsrModel(ctx.IfModel))
+        {
+            st.IfRatio = 2;
+            if (ctx.Options.TargetFps > 0 || ctx.IfMultiplier != 2)
+                _logger.Warn($"模型 {ctx.IfModel} 当前仅支持 2 倍补帧，本次已按 x2 处理");
+        }
         if (st.IfRatio < 1) st.IfRatio = 1;
         st.IfMult = Math.Max(1, (int)Math.Round(st.IfRatio));
         st.TargetFrames = ctx.Options.Interpolation ? (long)Math.Round(st.TotalFrames * st.IfRatio) : st.TotalFrames;
@@ -1168,6 +1175,38 @@ public sealed class ProcessingOrchestrator
         return true;
     }
 
+    /// <summary>阶段4-FSR：逐帧调用 DX12 版 FSR 3.1 Frame Generation（任意显卡，2 倍）。
+    /// 输入/输出都是帧目录，产物直接写入 IfFrames。</summary>
+    private async Task<bool> Fsr3FgStageAsync(PipelineState st, string inputDir, CancellationToken ct)
+    {
+        var ctx = st.Ctx;
+        var exe = ctx.Tools.Fsr3UpscalerExe;
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+        {
+            Fail($"FSR 3.1 补帧工具没有部署（{exe}）");
+            return false;
+        }
+        if (st.Cpu)
+        {
+            Fail("FSR 3.1 补帧需要 DX12 显卡，CPU 模式不可用，请更换补帧模型或关闭 CPU 模式");
+            return false;
+        }
+
+        _logger.Info($"FSR 3.1 补帧开始: {ctx.IfModel} ×2（DX12，任意显卡）");
+        var args = $"--fg --input \"{inputDir}\" --output \"{st.IfFrames}\" --multiplier 2";
+        _logger.Command($"{Path.GetFileName(exe)} {args}");
+        var exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "FSR 3.1 补帧中",
+            st.IfTarget, exe, args, st.IfFrames, ct);
+        if (exit != 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            Fail("FSR 3.1 补帧失败");
+            return false;
+        }
+        _logger.Success($"补帧完成: {CountFrames(st.IfFrames)} 帧");
+        return true;
+    }
+
     /// <summary>阶段3 超分：读取拆分帧 → 模型 → 倍率 → 构建启动代码 → 超分中。
     /// CPU 模式下模型不支持 CPU 时询问用户（改用 GPU / 更换模型）。</summary>
     private async Task<bool> SuperResStageAsync(PipelineState st, CancellationToken ct)
@@ -1352,6 +1391,10 @@ public sealed class ProcessingOrchestrator
             st.InputDirForIf = keptDir;
         }
         var inputDirForIf = st.InputDirForIf;
+
+        // FSR 3.1 补帧：逐帧 DX12 工具（代理交换链），任意显卡
+        if (VfiCatalog.IsFsrModel(ctx.IfModel))
+            return await Fsr3FgStageAsync(st, inputDirForIf, ct);
 
         // ===== 补帧：rife-ncnn-vulkan（ncnn + Vulkan）或 PyTorch 轨 =====
         var safe = ctx.Settings.UseSafeFrameRate;

@@ -18,8 +18,11 @@ public static class VfiCatalog
         /// <summary>是否属于 DLSS 视频级补帧（NVEncC NVOF FRUC，不走帧目录推理）</summary>
         public bool IsDlss => DriverKey.StartsWith("dlss", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>是否属于 FSR 3.1 补帧（DX12 工具，任意显卡，经代理交换链生成插帧）</summary>
+        public bool IsFsr => DriverKey.Equals("fsr3_fg", StringComparison.OrdinalIgnoreCase);
+
         /// <summary>是否属于 PyTorch 轨（依赖 CUDA / cupy，仅 NVIDIA 显卡可用）</summary>
-        public bool IsTorch => DriverKey.Length > 0 && !IsDlss;
+        public bool IsTorch => DriverKey.Length > 0 && !IsDlss && !IsFsr;
 
         /// <summary>该模型要求的最低 RTX 系列（0 = 无要求）</summary>
         public bool SupportsGpu(int series) => MinSeries <= 0 || series <= 0 || series >= MinSeries;
@@ -83,6 +86,14 @@ public static class VfiCatalog
                 new("GIMM-VFI-F",   "gimm_f",   "FlowFormer 主干，无感知增强（指标向）", 3),
             }),
 
+        new("FSR 3.1（DX12，跨显卡）",
+            "A/N/Intel 通用 · FSR 3.1 Frame Generation · 仅支持 2 倍补帧",
+            3,
+            new Variant[]
+            {
+                new("FSR 3.1 补帧", "fsr3_fg", "DX12 任意显卡；需要 Tools\\FSR31 运行库，2 倍插帧", 4),
+            }),
+
         // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
         // NVOF 光流本身不区分 DLSS 代数，3/4/5 只是 UI 上统一的选择项，实际执行同一套 FRUC。
         new("DLSS（NVIDIA RTX，NVOF FRUC）",
@@ -140,7 +151,13 @@ public static class VfiCatalog
     public static int StarsOf(string? modelName) => FindAny(modelName)?.Stars ?? 0;
 
     /// <summary>该模型是否走 PyTorch 轨（依赖 CUDA / cupy，仅 NVIDIA 可用）</summary>
-    public static bool IsTorchModel(string? modelName) => DriverKey(modelName).Length > 0 && !IsDlssModel(modelName);
+    public static bool IsTorchModel(string? modelName) => DriverKey(modelName).Length > 0 && !IsDlssModel(modelName) && !IsFsrModel(modelName);
+
+    /// <summary>该模型是否为 FSR 3.1 补帧（逐帧 DX12 工具，任意显卡，仅 2 倍）</summary>
+    public static bool IsFsrModel(string? modelName) => FindAny(modelName)?.IsFsr == true;
+
+    /// <summary>该种类是否为 FSR 3.1 补帧</summary>
+    public static bool IsFsrFamily(int index) => At(index)?.Variants.Any(v => v.IsFsr) == true;
 
     /// <summary>该模型是否为 DLSS 视频级补帧（NVEncC NVOF FRUC）</summary>
     public static bool IsDlssModel(string? modelName) => FindAny(modelName)?.IsDlss == true;

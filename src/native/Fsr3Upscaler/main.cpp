@@ -22,11 +22,14 @@
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shlwapi.lib")
+#pragma comment(lib, "user32.lib")
 
 #include "ffx_api.h"
 #include "ffx_api_loader.h"
 #include "ffx_api_dx12.h"
 #include "ffx_upscale.h"
+#include "ffx_framegeneration.h"
+#include "ffx_api_framegeneration_dx12.h"
 
 namespace fs = std::filesystem;
 
@@ -266,11 +269,261 @@ static Image Readback(Gpu& g, Tex& t, UINT w, UINT h)
     return img;
 }
 
+// ---------------- FSR 3.1 帧生成（离线 2x，经代理交换链 Present 触发） ----------------
+struct FgCapture
+{
+    Gpu* g = nullptr;
+    ffxFunctions* fn = nullptr;
+    ffxContext fg = nullptr;
+    UINT w = 0, h = 0;
+    std::vector<Tex> frames;
+};
+
+static ffxReturnCode_t FgGenCb(ffxDispatchDescFrameGeneration* p, void* u)
+{
+    auto* s = reinterpret_cast<FgCapture*>(u);
+    ffxReturnCode_t rc = s->fn->Dispatch(&s->fg, &p->header);
+    if (rc != FFX_API_RETURN_OK) return rc;
+    if (!p->outputs[0].resource || !p->commandList) return FFX_API_RETURN_OK;
+    auto* cl = reinterpret_cast<ID3D12GraphicsCommandList*>(p->commandList);
+    auto* src = reinterpret_cast<ID3D12Resource*>(p->outputs[0].resource);
+    Tex t = CreateTex(*s->g, s->w, s->h, DXGI_FORMAT_R8G8B8A8_UNORM, false);
+    D3D12_RESOURCE_BARRIER b{};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    b.Transition.pResource = src;
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COMMON;
+    b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    cl->ResourceBarrier(1, &b);
+    cl->CopyResource(t.res, src);
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    b.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+    cl->ResourceBarrier(1, &b);
+    t.state = D3D12_RESOURCE_STATE_COPY_DEST;
+    s->frames.push_back(t);
+    return FFX_API_RETURN_OK;
+}
+
+static HWND MakeHiddenWindow(UINT w, UINT h)
+{
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"Easy4KFsr3Fg";
+    RegisterClassW(&wc);
+    HWND win = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 0, 0, (int)w, (int)h,
+                               nullptr, nullptr, wc.hInstance, nullptr);
+    ShowWindow(win, SW_SHOWNOACTIVATE);
+    return win;
+}
+
+static int RunFrameGeneration(Gpu& g, ffxFunctions& fn, const std::vector<fs::path>& files,
+                              const fs::path& outDir, int multiplier)
+{
+    if (multiplier != 2)
+    {
+        printf("[FSR3][ERROR] frame generation supports 2x only (requested %dx)\n", multiplier);
+        return 1;
+    }
+
+    Image first;
+    if (!LoadPng(files[0].wstring(), first)) Fail("failed to load first frame");
+    UINT w = first.w, h = first.h;
+    Log("[FSR3] frame-gen %ux%u, frames=%zu, 2x", w, h, files.size());
+
+    HWND hwnd = MakeHiddenWindow(w, h);
+    if (!hwnd) Fail("CreateWindowEx failed");
+
+    IDXGIFactory2* factory = nullptr;
+    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)))) Fail("CreateDXGIFactory2");
+
+    ID3D12CommandQueue* presentQueue = nullptr;
+    D3D12_COMMAND_QUEUE_DESC pqd{}; pqd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (FAILED(g.device->CreateCommandQueue(&pqd, IID_PPV_ARGS(&presentQueue)))) Fail("Create present queue");
+    ID3D12CommandAllocator* dalloc = nullptr;
+    ID3D12GraphicsCommandList* dlist = nullptr;
+    g.device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&dalloc));
+    g.device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, dalloc, nullptr, IID_PPV_ARGS(&dlist));
+    dlist->Close();
+    ID3D12Fence* pFence = nullptr;
+    HANDLE pEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g.device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&pFence));
+    UINT64 pFenceValue = 0;
+    auto waitPresent = [&]() {
+        pFenceValue++; presentQueue->Signal(pFence, pFenceValue);
+        if (pFence->GetCompletedValue() < pFenceValue) { pFence->SetEventOnCompletion(pFenceValue, pEvent); WaitForSingleObject(pEvent, INFINITE); }
+    };
+
+    DXGI_SWAP_CHAIN_DESC1 scd{};
+    scd.Width = w; scd.Height = h;
+    scd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    scd.SampleDesc.Count = 1;
+    scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    scd.BufferCount = 3;
+    scd.Scaling = DXGI_SCALING_STRETCH;
+    scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    scd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+
+    ffxCreateBackendDX12Desc backend{};
+    backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_DX12;
+    backend.device = g.device;
+
+    IDXGISwapChain4* swap = nullptr;
+    ffxCreateContextDescFrameGenerationSwapChainForHwndDX12 sc{};
+    sc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_FOR_HWND_DX12;
+    sc.swapchain = &swap; sc.hwnd = hwnd; sc.desc = &scd; sc.gameQueue = presentQueue; sc.dxgiFactory = factory;
+    ffxCreateContextDescFrameGenerationSwapChainVersionDX12 scv{};
+    scv.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_DX12;
+    scv.version = FFX_FRAMEGENERATION_SWAPCHAIN_DX12_VERSION;
+    sc.header.pNext = &scv.header; scv.header.pNext = &backend.header;
+
+    ffxContext swapCtx = nullptr;
+    ffxReturnCode_t rc = fn.CreateContext(&swapCtx, &sc.header, nullptr);
+    if (rc != FFX_API_RETURN_OK || !swap) { printf("[FSR3][ERROR] create swapchain context=%u\n", rc); return 1; }
+    Log("[FSR3] swapchain context ok");
+
+    ffxCreateContextDescFrameGeneration fg{};
+    fg.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+    fg.displaySize = { w, h }; fg.maxRenderSize = { w, h };
+    fg.backBufferFormat = FFX_API_SURFACE_FORMAT_R8G8B8A8_UNORM;
+    ffxCreateContextDescFrameGenerationVersion fgv{};
+    fgv.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION;
+    fgv.version = FFX_FRAMEGENERATION_VERSION;
+    fg.header.pNext = &fgv.header; fgv.header.pNext = &backend.header;
+    ffxContext fgCtx = nullptr;
+    rc = fn.CreateContext(&fgCtx, &fg.header, nullptr);
+    if (rc != FFX_API_RETURN_OK) { printf("[FSR3][ERROR] create frame-gen context=%u\n", rc); return 1; }
+    Log("[FSR3] fg context ok");
+
+    Tex color = CreateTex(g, w, h, DXGI_FORMAT_R8G8B8A8_UNORM, false);
+    Tex depth = CreateTex(g, w, h, DXGI_FORMAT_R32_FLOAT, false);
+    Tex mvTex = CreateTex(g, w, h, DXGI_FORMAT_R16G16_FLOAT, false);
+    std::vector<float> depthData((size_t)w * h, 1.0f);
+    std::vector<uint16_t> mvData((size_t)w * h * 2, 0);
+    Upload(g, depth, depthData.data(), w * 4);
+    Upload(g, mvTex, mvData.data(), w * 4);
+    Log("[FSR3] textures ready");
+
+    FgCapture cap{};
+    cap.g = &g; cap.fn = &fn; cap.fg = fgCtx; cap.w = w; cap.h = h;
+
+    int outIdx = 0;
+    for (size_t i = 0; i < files.size(); i++)
+    {
+        Image img;
+        if (!LoadPng(files[i].wstring(), img)) { Log("[FSR3][WARN] skip %ls", files[i].filename().c_str()); continue; }
+        Upload(g, color, img.rgba.data(), w * 4);
+
+        ffxConfigureDescFrameGeneration cfg{};
+        cfg.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+        cfg.swapChain = swap;
+        cfg.frameGenerationCallback = FgGenCb;
+        cfg.frameGenerationCallbackUserContext = &cap;
+        cfg.frameGenerationEnabled = true;
+        cfg.onlyPresentGenerated = false;
+        cfg.generationRect = { 0, 0, (int32_t)w, (int32_t)h };
+        cfg.frameID = (uint64_t)i;
+        rc = fn.Configure(&fgCtx, &cfg.header);
+        if (rc != FFX_API_RETURN_OK) { printf("[FSR3][ERROR] configure=%u (frame %zu)\n", rc, i); return 1; }
+
+        // 把当前帧写进代理交换链的后台缓冲，FG 以它作为 presentColor
+        UINT bi = swap->GetCurrentBackBufferIndex();
+        ID3D12Resource* bb = nullptr;
+        if (SUCCEEDED(swap->GetBuffer(bi, IID_PPV_ARGS(&bb))) && bb)
+        {
+            dalloc->Reset(); dlist->Reset(dalloc, nullptr);
+            D3D12_RESOURCE_BARRIER b1{}; b1.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b1.Transition.pResource = bb;
+            b1.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT; b1.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            b1.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; dlist->ResourceBarrier(1, &b1);
+            dlist->CopyResource(bb, color.res);
+            b1.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; b1.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+            dlist->ResourceBarrier(1, &b1);
+            dlist->Close();
+            ID3D12CommandList* bl[] = { dlist };
+            presentQueue->ExecuteCommandLists(1, bl);
+            waitPresent();
+            bb->Release();
+        }
+
+        dalloc->Reset(); dlist->Reset(dalloc, nullptr);
+        ffxDispatchDescFrameGenerationPrepareV2 prep{};
+        prep.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
+        prep.frameID = (uint64_t)i;
+        prep.commandList = dlist;
+        prep.renderSize = { w, h };
+        prep.motionVectorScale = { 1.0f, 1.0f };
+        prep.frameTimeDelta = 16.666f;
+        prep.reset = (i == 0);
+        prep.cameraNear = 0.1f; prep.cameraFar = 1000.0f; prep.cameraFovAngleVertical = 1.0f;
+        prep.depth = ffxApiGetResourceDX12(depth.res, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        prep.motionVectors = ffxApiGetResourceDX12(mvTex.res, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        prep.cameraUp[1] = 1; prep.cameraRight[0] = 1; prep.cameraForward[2] = 1;
+        rc = fn.Dispatch(&fgCtx, &prep.header);
+        if (rc != FFX_API_RETURN_OK) { printf("[FSR3][ERROR] prepare=%u (frame %zu)\n", rc, i); return 1; }
+        dlist->Close();
+        ID3D12CommandList* pl[] = { dlist };
+        presentQueue->ExecuteCommandLists(1, pl);
+        waitPresent();
+
+        size_t evStart = cap.frames.size();
+        HRESULT hr = swap->Present(1, 0);
+        if (FAILED(hr) && hr != DXGI_STATUS_OCCLUDED)
+        {
+            printf("[FSR3][ERROR] Present hr=0x%08X (frame %zu)\n", (unsigned)hr, i);
+            return 1;
+        }
+        waitPresent();
+
+        // 第 0 帧没有“前一张”，生成内容等于首帧，丢弃
+        for (size_t k = evStart + (i == 0 ? 1 : 0); k < cap.frames.size(); k++)
+        {
+            Image interpImg = Readback(g, cap.frames[k], w, h);
+            for (size_t a = 3; a < interpImg.rgba.size(); a += 4) interpImg.rgba[a] = 255;
+            wchar_t name[64]; outIdx++;
+            swprintf_s(name, L"%08d.png", outIdx);
+            if (!SavePng((outDir / name).wstring(), interpImg)) Fail("save interp PNG failed");
+        }
+
+        outIdx++;
+        wchar_t name[64];
+        swprintf_s(name, L"%08d.png", outIdx);
+        if (!SavePng((outDir / name).wstring(), img)) Fail("save real PNG failed");
+
+        if ((i + 1) % 5 == 0 || i + 1 == files.size())
+            Log("[FSR3][progress] real=%zu/%zu out=%d", i + 1, files.size(), outIdx);
+    }
+
+    // 片尾补一张：2n-1 -> 2n，与流水线的补帧目标帧数对齐
+    {
+        Image tail;
+        if (LoadPng(files.back().wstring(), tail))
+        {
+            outIdx++;
+            wchar_t name[64]; swprintf_s(name, L"%08d.png", outIdx);
+            SavePng((outDir / name).wstring(), tail);
+        }
+    }
+
+    fn.DestroyContext(&fgCtx, nullptr);
+    fn.DestroyContext(&swapCtx, nullptr);
+    if (swap) swap->Release();
+    factory->Release();
+    dlist->Release(); dalloc->Release();
+    presentQueue->Release();
+    pFence->Release();
+    CloseHandle(pEvent);
+    DestroyWindow(hwnd);
+    Log("[FSR3] frame-gen done, frames=%d", outIdx);
+    return 0;
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     SetConsoleOutputCP(CP_UTF8);   // 中文日志按 UTF-8 输出，避免流水线日志乱码
     fs::path inDir, outDir;
     int scale = 2;
+    int multiplier = 2;
+    bool fg = false;
     float sharpness = 0.2f;
     for (int i = 1; i < argc; i++)
     {
@@ -280,6 +533,8 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--output") next(outDir);
         else if (a == L"--scale") { if (i + 1 < argc) scale = _wtoi(argv[++i]); }
         else if (a == L"--sharpness") { if (i + 1 < argc) sharpness = (float)_wtof(argv[++i]); }
+        else if (a == L"--fg") fg = true;
+        else if (a == L"--multiplier") { if (i + 1 < argc) multiplier = _wtoi(argv[++i]); }
     }
     if (inDir.empty() || outDir.empty() || scale < 1) Fail("usage: --input <dir> --output <dir> --scale N [--sharpness 0..1]");
     if (!fs::exists(inDir)) Fail("input directory not found");
@@ -290,6 +545,21 @@ int wmain(int argc, wchar_t** argv)
         if (e.is_regular_file() && e.path().extension() == L".png") files.push_back(e.path());
     std::sort(files.begin(), files.end());
     if (files.empty()) Fail("no PNG frames in input directory");
+
+    if (fg)
+    {
+        InitWic();
+        wchar_t exeDir[MAX_PATH]{}; GetModuleFileNameW(nullptr, exeDir, MAX_PATH);
+        fs::path dir = fs::path(exeDir).parent_path();
+        SetDllDirectoryW(dir.wstring().c_str());
+        HMODULE loader = LoadLibraryW(L"amd_fidelityfx_loader_dx12.dll");
+        if (!loader) Fail("amd_fidelityfx_loader_dx12.dll not found");
+        ffxFunctions fn{};
+        ffxLoadFunctions(&fn, loader);
+        if (!fn.CreateContext || !fn.Dispatch || !fn.Configure) Fail("FFX loader exports missing");
+        Gpu g{}; InitGpu(g);
+        return RunFrameGeneration(g, fn, files, outDir, multiplier);
+    }
 
     Image first;
     InitWic();

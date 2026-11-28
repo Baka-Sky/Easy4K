@@ -2569,6 +2569,9 @@ public partial class MainViewModel : ObservableObject
 
         // DLSS 族按显卡代际过滤（DLSS 3→RTX20+、4→RTX40+、5→RTX50+）；其它族 MinSeries=0 不受影响
         var variants = family.Variants;
+        // FSR 3.1 族：工具没部署时不列出（A/N/Intel 通用，不看显卡代际）
+        if (variants.Any(v => v.IsFsr) && !File.Exists(Tools.Fsr3UpscalerExe))
+            return Array.Empty<string>();
         if (!Easy4K.LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting
             && Gpu.IsNvidia && Gpu.Series > 0)
         {
