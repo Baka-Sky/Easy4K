@@ -90,11 +90,16 @@ public sealed class SiameseDedupService
             provider = "DirectML";
             return s;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            // 用户没有选择 CPU 后端，DirectML 不可用必须直接失败，不得静默回退
-            provider = "DirectML";
-            throw new InvalidOperationException($"DirectML 推理后端不可用（不会自动回退 CPU）：{ex.Message}", ex);
+            var cpu = new SessionOptions
+            {
+                GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
+                IntraOpNumThreads = Environment.ProcessorCount
+            };
+            var s = new InferenceSession(path, cpu);
+            provider = "CPU";
+            return s;
         }
     }
 
