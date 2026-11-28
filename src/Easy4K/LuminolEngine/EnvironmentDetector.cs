@@ -198,8 +198,9 @@ public sealed class EnvironmentDetector
 
         foreach (var fam in SrCatalog.Families)
         {
-            // DLSS 超分由 NVEncC 在合并后整段执行，没有 ncnn 模型文件，启动自检不要求
-            if (fam.ExeKey == "dlss") continue;
+            // DLSS 超分由 NVEncC 在合并后整段执行；FSR 3.1 由独立 DX12 工具执行，都没有 ncnn 模型文件，
+            // 这两族的可执行文件由启动自检单独逐文件检查，这里跳过。
+            if (fam.ExeKey is "dlss" or "fsr3") continue;
 
             var exe = tools.SrExeFor(fam.ExeKey);
             if (string.IsNullOrEmpty(exe) || !File.Exists(exe))

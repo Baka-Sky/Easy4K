@@ -308,6 +308,19 @@ public partial class App : Application
         if (!tools.RealEsrganExists) missing.Add("Real-ESRGAN 超分引擎");
         if (!tools.RifeExists) missing.Add("RIFE 补帧引擎");
 
+        // FSR 3.1：exe + 三个官方运行库缺一不可，逐文件报出具体路径
+        if (!File.Exists(tools.Fsr3UpscalerExe))
+            missing.Add($"FSR 3.1：缺少 {tools.Fsr3UpscalerExe}");
+        else
+        {
+            if (!File.Exists(tools.Fsr3LoaderDll))
+                missing.Add($"FSR 3.1：缺少 {tools.Fsr3LoaderDll}");
+            if (!File.Exists(tools.Fsr3UpscalerDll))
+                missing.Add($"FSR 3.1：缺少 {tools.Fsr3UpscalerDll}");
+            if (!File.Exists(tools.Fsr3FrameGenDll))
+                missing.Add($"FSR 3.1：缺少 {tools.Fsr3FrameGenDll}");
+        }
+
         // TensorRT 开启后必须能在 python-torch 里导入 torch-tensorrt；缺文件/缺包都不通过自检
         if (app.UseTensorRt)
         {

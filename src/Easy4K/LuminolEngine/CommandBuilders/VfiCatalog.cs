@@ -91,7 +91,7 @@ public static class VfiCatalog
             3,
             new Variant[]
             {
-                new("FSR 3.1 补帧", "fsr3_fg", "DX12 任意显卡；需要 Tools\\FSR31 运行库，2 倍插帧", 4),
+                new("fsr31-fg", "fsr3_fg", "DX12 任意显卡；需要 Tools\\FSR31 运行库，2 倍插帧", 4),
             }),
 
         // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
@@ -101,9 +101,9 @@ public static class VfiCatalog
             4,
             new Variant[]
             {
-                new("DLSS 3 补帧", "dlss3_fruc", "DLSS 3：NVOF FRUC 整段补帧；需要 RTX 20 及以上", 3, 20),
-                new("DLSS 4 补帧", "dlss4_fruc", "DLSS 4：NVOF FRUC 整段补帧；需要 RTX 40 及以上", 4, 40),
-                new("DLSS 5 补帧", "dlss5_fruc", "DLSS 5：NVOF FRUC 整段补帧；需要 RTX 50 及以上", 5, 50),
+                new("dlss3-fruc", "dlss3_fruc", "DLSS 3：NVOF FRUC 整段补帧；需要 RTX 20 及以上", 3, 20),
+                new("dlss4-fruc", "dlss4_fruc", "DLSS 4：NVOF FRUC 整段补帧；需要 RTX 40 及以上", 4, 40),
+                new("dlss5-fruc", "dlss5_fruc", "DLSS 5：NVOF FRUC 整段补帧；需要 RTX 50 及以上", 5, 50),
             }),
     };
 
@@ -120,6 +120,7 @@ public static class VfiCatalog
     /// GMFSS / GIMM-VFI）重启后会被打回 NCNN 族，而且回落的选中值还会把 DefaultIfModel 覆盖掉。</summary>
     public static int FamilyIndexOf(string? modelName)
     {
+        modelName = NormalizeName(modelName);
         if (string.IsNullOrEmpty(modelName)) return 0;
         for (var i = 0; i < Families.Count; i++)
             if (Families[i].Variants.Any(v => v.Name == modelName)) return i;
@@ -130,16 +131,32 @@ public static class VfiCatalog
     public static bool IsTorchFamily(int index) => At(index)?.IsTorch == true;
 
     /// <summary>按「种类索引 + 模型名」反查版本；NCNN 族或名字对不上时返回 null</summary>
-    public static Variant? Find(int familyIndex, string? modelName) =>
-        string.IsNullOrEmpty(modelName)
+    public static Variant? Find(int familyIndex, string? modelName)
+    {
+        modelName = NormalizeName(modelName);
+        return string.IsNullOrEmpty(modelName)
             ? null
             : At(familyIndex)?.Variants.FirstOrDefault(v => v.Name == modelName);
+    }
 
     /// <summary>跨族按模型名查找版本（用于按名字判断是否 PyTorch 轨）</summary>
-    public static Variant? FindAny(string? modelName) =>
-        string.IsNullOrEmpty(modelName)
+    public static Variant? FindAny(string? modelName)
+    {
+        modelName = NormalizeName(modelName);
+        return string.IsNullOrEmpty(modelName)
             ? null
             : Families.SelectMany(f => f.Variants).FirstOrDefault(v => v.Name == modelName);
+    }
+
+    /// <summary>旧中文模型名 → 统一英文名（DLSS / FSR）</summary>
+    public static string NormalizeName(string? modelName) => modelName switch
+    {
+        "DLSS 3 补帧" => "dlss3-fruc",
+        "DLSS 4 补帧" => "dlss4-fruc",
+        "DLSS 5 补帧" => "dlss5-fruc",
+        "FSR 3.1 补帧" => "fsr31-fg",
+        _ => modelName ?? "",
+    };
 
     /// <summary>模型名 → vfi_driver 的 --model 取值；ncnn 模型返回空串</summary>
     public static string DriverKey(string? modelName) => FindAny(modelName)?.DriverKey ?? "";

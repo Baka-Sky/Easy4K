@@ -131,7 +131,7 @@ public static class SrCatalog
             3,
             new Variant[]
             {
-                new("FSR 3.1 超分", new[] { 2, 3, 4 }, "fsr3",
+                new("fsr31-upscale", new[] { 2, 3, 4 }, "fsr3",
                     "跨显卡通用，2x/3x/4x 可选；需要 Tools\\FSR31 运行库", 4),
             }),
 
@@ -143,17 +143,28 @@ public static class SrCatalog
             4,
             new Variant[]
             {
-                new("DLSS 3 超分", new[] { 2, 3, 4 }, "dlss-vsr:2",
+                new("dlss3-vsr", new[] { 2, 3, 4 }, "dlss-vsr:2",
                     "DLSS 3：VSR 质量档 2，速度优先；需要 RTX 20 及以上", 3, 20),
-                new("DLSS 4 超分", new[] { 2, 3, 4 }, "dlss-vsr:3",
+                new("dlss4-vsr", new[] { 2, 3, 4 }, "dlss-vsr:3",
                     "DLSS 4：VSR 质量档 3，速度与画质均衡；需要 RTX 40 及以上", 4, 40),
-                new("DLSS 5 超分", new[] { 2, 3, 4 }, "dlss-vsr:4",
+                new("dlss5-vsr", new[] { 2, 3, 4 }, "dlss-vsr:4",
                     "DLSS 5：VSR 质量档 4，质量优先；需要 RTX 50 及以上", 5, 50),
             }),
     };
 
     /// <summary>「种类」下拉框的显示文本</summary>
     public static IReadOnlyList<string> FamilyLabels { get; } = Families.Select(f => f.Label).ToList();
+
+    /// <summary>旧版本保存的中文模型名 → 新的统一英文名（DLSS / FSR）。
+    /// 配置里残留旧名字时仍能对上模型，不会静默掉回默认。</summary>
+    public static string NormalizeName(string? modelName) => modelName switch
+    {
+        "DLSS 3 超分" => "dlss3-vsr",
+        "DLSS 4 超分" => "dlss4-vsr",
+        "DLSS 5 超分" => "dlss5-vsr",
+        "FSR 3.1 超分" => "fsr31-upscale",
+        _ => modelName ?? "",
+    };
 
     /// <summary>按索引取算法；越界返回 null</summary>
     public static Family? At(int index) =>
@@ -162,6 +173,7 @@ public static class SrCatalog
     /// <summary>跨族按模型名反查（同时给出所属算法）；找不到返回 null</summary>
     public static (Family Family, Variant Variant)? Find(string? modelName)
     {
+        modelName = NormalizeName(modelName);
         if (string.IsNullOrEmpty(modelName)) return null;
         foreach (var f in Families)
         {
@@ -175,6 +187,7 @@ public static class SrCatalog
     /// 启动时用它把「算法」下拉框对齐到配置里保存的模型，避免算法显示 A 而模型是 B 引擎的。</summary>
     public static int FamilyIndexOf(string? modelName)
     {
+        modelName = NormalizeName(modelName);
         if (string.IsNullOrEmpty(modelName)) return 0;
         for (var i = 0; i < Families.Count; i++)
             if (Families[i].Variants.Any(v => v.Name == modelName)) return i;

@@ -97,8 +97,9 @@ public partial class MainViewModel : ObservableObject
         _srScale = app.DefaultSrScale;
         _ifMultiplier = app.DefaultIfMultiplier;
         _targetFps = app.TargetFps;
-        _srModel = app.DefaultSrModel;
-        _ifModel = app.DefaultIfModel;
+        // 旧配置可能存着中文模型名（如「DLSS 5 超分」），统一迁移到新的英文名
+        _srModel = SrCatalog.NormalizeName(app.DefaultSrModel);
+        _ifModel = VfiCatalog.NormalizeName(app.DefaultIfModel);
         _useSafeFrameRate = app.UseSafeFrameRate;
         _retryUhdOnCrash = app.RetryUhdOnCrash;
         _lowerQualityForVram = app.LowerQualityForVram;

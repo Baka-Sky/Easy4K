@@ -21,6 +21,15 @@ public sealed class ToolPaths
     public string NvEncExe { get; set; } = "";
     /// <summary>FSR 3.1 离线超分工具（Tools\FSR31\Fsr3Upscaler.exe，DX12，任意显卡）</summary>
     public string Fsr3UpscalerExe { get; set; } = "";
+    /// <summary>FSR 3.1 运行库目录（与 Fsr3Upscaler.exe 同目录）</summary>
+    public string Fsr3Dir => Path.GetDirectoryName(Fsr3UpscalerExe) ?? "";
+    public string Fsr3LoaderDll => Path.Combine(Fsr3Dir, "amd_fidelityfx_loader_dx12.dll");
+    public string Fsr3UpscalerDll => Path.Combine(Fsr3Dir, "amd_fidelityfx_upscaler_dx12.dll");
+    public string Fsr3FrameGenDll => Path.Combine(Fsr3Dir, "amd_fidelityfx_framegeneration_dx12.dll");
+    /// <summary>FSR 3.1 四件套是否齐全（exe + 3 个官方 DLL）</summary>
+    public bool Fsr3Ready =>
+        File.Exists(Fsr3UpscalerExe) && File.Exists(Fsr3LoaderDll) &&
+        File.Exists(Fsr3UpscalerDll) && File.Exists(Fsr3FrameGenDll);
     /// <summary>便携 Python（Tools\python\python.exe）：音频超分（AudioSR）驱动脚本用它运行，
     /// 不存在时回退系统 python。补帧已统一走 NCNN（Vulkan），不再需要 PyTorch。</summary>
     public string PortablePythonExe { get; set; } = "";
