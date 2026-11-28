@@ -282,7 +282,8 @@ public sealed class ProcessingOrchestrator
                 _logger.Warn($"模型 {ctx.IfModel} 仅支持 2 倍补帧，本次已按 x2 处理");
         }
         // FSR 3.1 Frame Generation 当前只做 2 倍插帧
-        if (VfiCatalog.IsFsrModel(ctx.IfModel))
+        var fsrFg = VfiCatalog.IsFsrModel(ctx.IfModel);
+        if (fsrFg)
         {
             st.IfRatio = 2;
             if (ctx.Options.TargetFps > 0 || ctx.IfMultiplier != 2)
@@ -292,9 +293,9 @@ public sealed class ProcessingOrchestrator
         st.IfMult = Math.Max(1, (int)Math.Round(st.IfRatio));
         st.TargetFrames = ctx.Options.Interpolation ? (long)Math.Round(st.TotalFrames * st.IfRatio) : st.TotalFrames;
         st.OutFps = ctx.Options.Interpolation
-            ? (ctx.Options.TargetFps > 0 && !st.OldNcnnModel ? ctx.Options.TargetFps : ctx.Video.FrameRate * st.IfMult)
+            ? (ctx.Options.TargetFps > 0 && !st.OldNcnnModel && !fsrFg ? ctx.Options.TargetFps : ctx.Video.FrameRate * st.IfMult)
             : ctx.Video.FrameRate;
-        if (ctx.Options.Interpolation && ctx.Options.TargetFps > 0 && !st.OldNcnnModel)
+        if (ctx.Options.Interpolation && ctx.Options.TargetFps > 0 && !st.OldNcnnModel && !fsrFg)
             _logger.Info($"补帧目标帧率 {ctx.Options.TargetFps:0.##} fps：源 {ctx.Video.FrameRate:0.##} fps → "
                 + $"比例 ≈{st.IfRatio:0.###}×，输出 {st.TargetFrames} 帧（原按倍率 ×{ctx.IfMultiplier} 会是 {ctx.Video.FrameRate * ctx.IfMultiplier:0.##} fps）");
         st.OutWidth = ctx.Video.Width * (ctx.Options.SuperResolution ? ctx.SrScale : 1);

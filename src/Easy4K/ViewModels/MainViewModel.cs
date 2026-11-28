@@ -422,7 +422,7 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(FinalOutputName))]
     private int _ifMultiplier = 2;
 
-    /// <summary>补帧倍率是否锁定（v2/v3 老模型仅支持 x2 时禁用倍率下拉框）</summary>
+    /// <summary>补帧倍率是否锁定（v2/v3 老模型与 FSR 3.1 仅支持 ×2 时禁用倍率下拉框）</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IfMultiplierEnabled))]
     [NotifyPropertyChangedFor(nameof(TargetFpsEnabled))]
@@ -2406,13 +2406,15 @@ public partial class MainViewModel : ObservableObject
         UpdateWarnings();
     }
 
-    /// <summary>v2/v3 老模型仅支持 2 倍补帧：锁定倍率并强制 x2（显式调用，不依赖属性通知时序）</summary>
+    /// <summary>仅支持 ×2 的补帧模型（v2/v3 老模型、FSR 3.1）：锁定倍率并强制 x2（显式调用，不依赖属性通知时序）</summary>
     public void RefreshIfMultiplierLock(string model)
     {
         var oldModel = model.StartsWith("rife-v", StringComparison.OrdinalIgnoreCase)
             && !model.StartsWith("rife-v4", StringComparison.OrdinalIgnoreCase);
-        IfMultiplierLocked = oldModel;
-        if (oldModel && IfMultiplier != 2) IfMultiplier = 2;
+        // FSR 3.1 Frame Generation 只有 2x：倍率下拉框与目标帧率一起锁死，免得选了 3x/4x 被后端静默改成 2x
+        var only2x = oldModel || VfiCatalog.IsFsrModel(model);
+        IfMultiplierLocked = only2x;
+        if (only2x && IfMultiplier != 2) IfMultiplier = 2;
     }
 
     partial void OnSrModelChanged(string value)
