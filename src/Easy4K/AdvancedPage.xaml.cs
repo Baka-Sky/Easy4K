@@ -498,8 +498,9 @@ public sealed partial class AdvancedPage : Page
         SafeFrameRateCb.IsEnabled = enabled;
         LowerQualityCb.IsEnabled = enabled;
         GpuAccelerationCb.IsEnabled = enabled;
-        // TensorRT 只作用于 PyTorch 轨补帧：CPU 模式下禁用；非 NVIDIA 显卡/驱动不可用
-        TensorRtCb.IsEnabled = enabled && Vm.TensorRtAvailable;
+        // TensorRT 只作用于 PyTorch 轨补帧：CPU 模式下禁用；非 N 卡仍可勾选以便查看 UI，
+        // 但启动时会自动清除（见 App 启动时的显卡检查），避免自检卡死
+        TensorRtCb.IsEnabled = enabled;
         // CPU 模式下 -g -1 固定走 CPU，GPU 选择没有意义：一起置灰
         PipelineGpuCb.IsEnabled = enabled;
         PipelineGpuHint.Opacity = enabled ? 0.6 : 0.25;
