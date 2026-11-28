@@ -98,8 +98,7 @@ public sealed partial class MainPage : Page
         // 显卡拦截的兜底：配置里存的是 PyTorch 轨模型（依赖 CUDA / cupy，只有 N 卡能跑）但本机不可用
         // （A 卡 / 核显 / 没装 python-torch），启动时直接退回 NCNN-RIFE，否则还原出来的选择一跑就崩。
         // 下拉框的事件此时被抑制，走不到 OnIfEngineSelectionChanged 里的那层拦截，所以这里单独判一次。
-        // 开启 TensorRT 时不做这层拦截：此时列表本身就只有 TensorRT 可加速的 PyTorch 轨。
-        if (EnforceGpuGating && !Vm.UseTensorRt && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable
             && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
             ifFamily = 0;
         // DLSS 补帧需要 NVIDIA RTX + NVEncC：配置里残留 DLSS 族时退回 NCNN
@@ -159,9 +158,8 @@ public sealed partial class MainPage : Page
         // 下拉框可能只显示部分种类（开启 TensorRT 时），先换算成完整列表索引
         var familyIdx = IfFamilyFromVisibleIndex(idx);
         if (familyIdx < 0) return;
-        // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA。
-        // 开启 TensorRT 时不做这层拦截：列表本身只有 TensorRT 可加速的 PyTorch 轨，允许在 A 卡上看/选 UI。
-        if (EnforceGpuGating && !Vm.UseTensorRt && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable
+        // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable
             && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
         {
             await WarnTorchEngineNeedsNvidiaAsync();
@@ -179,11 +177,13 @@ public sealed partial class MainPage : Page
 
     private async Task WarnTorchEngineNeedsNvidiaAsync()
     {
+        // TensorRT 模式下列表本身没有 NCNN-RIFE 可回退：直接清空种类选择
+        var fallbackVisible = Vm.UseTensorRt ? -1 : 0;
         _suppressIfEngineEvent = true;
         try
         {
-            IfEngineCombo.SelectedIndex = 0;
-            Vm.IfEngineIndex = 0;
+            IfEngineCombo.SelectedIndex = fallbackVisible;
+            Vm.IfEngineIndex = fallbackVisible < 0 ? -1 : 0;
         }
         finally { _suppressIfEngineEvent = false; }
         ReloadIfModelCombo();
@@ -194,7 +194,9 @@ public sealed partial class MainPage : Page
             Content = "RIFE / DRBA / GMFSS / GIMM-VFI 上游只有 PyTorch 实现，依赖 CUDA / cupy，"
                     + "AMD 显卡与核显跑不了。\n\n"
                     + "Bro 去买老黄的 RTX 显卡就可以开启本补帧种类了哦！\n\n"
-                    + "已退回 NCNN-RIFE（Vulkan，全显卡通用）。",
+                    + (Vm.UseTensorRt
+                        ? "TensorRT 模式下没有 NCNN-RIFE 可回退，已清空种类选择。"
+                        : "已退回 NCNN-RIFE（Vulkan，全显卡通用）。"),
             CloseButtonText = "知道了",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
@@ -388,8 +390,7 @@ public sealed partial class MainPage : Page
         var m = IfModelCombo.SelectedItem is string s ? s : "";
         // 兜底：PyTorch 轨版本（RIFE / DRBA / GMFSS / GIMM-VFI）依赖 CUDA/cupy，只有 NVIDIA 能跑。
         // 正常情况下「种类」那一级已经拦过，这里是防止别处直接改选中值绕过。
-        // 开启 TensorRT 时不做这层拦截：此时选项本身就是 TensorRT 专用，允许在 A 卡上查看 UI。
-        if (EnforceGpuGating && !Vm.UseTensorRt && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable
+        if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable
             && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
         {
             _ = WarnTorchModelNeedsNvidiaAsync(m);
@@ -428,8 +429,9 @@ public sealed partial class MainPage : Page
             Title = "这个模型需要 NVIDIA 显卡",
             Content = $"{tried} 上游只有 PyTorch 版实现，依赖 CUDA / cupy，AMD 显卡与核显跑不了。\n\n"
                     + "Bro 去买老黄的 RTX 显卡就可以开启本补帧模型了哦！\n\n"
-                    + "AMD / Intel 显卡请继续用 NCNN-RIFE 种类下的模型。\n"
-                    + $"已回退到：{fallback}",
+                    + (string.IsNullOrEmpty(fallback)
+                        ? "当前列表里没有可回退的模型，已清空选择。"
+                        : $"已回退到：{fallback}"),
             CloseButtonText = "知道了",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
