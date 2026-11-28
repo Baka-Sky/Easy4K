@@ -245,7 +245,7 @@
                             </Grid>
                             <!-- 目标帧率：填了它就以它为准（成片 fps 精确等于该值，避免 23.976×2=47.952 这种小数），
                                  下面那行会顺手算出实际比例与总帧数；填 0 = 回到上面的倍率 -->
-                            <Grid ColumnSpacing="8">
+                            <Grid ColumnSpacing="8" Visibility="{x:Bind Vm.TargetFpsRowVis, Mode=OneWay}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="64"/>
                                     <ColumnDefinition Width="*"/>

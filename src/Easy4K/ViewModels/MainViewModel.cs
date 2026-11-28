@@ -428,6 +428,7 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(TargetFpsEnabled))]
     [NotifyPropertyChangedFor(nameof(TargetFpsActive))]
     [NotifyPropertyChangedFor(nameof(TargetFpsText))]
+    [NotifyPropertyChangedFor(nameof(TargetFpsRowVis))]
     [NotifyPropertyChangedFor(nameof(FinalOutputName))]
     private bool _ifMultiplierLocked;
 
@@ -448,6 +449,12 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>当前补帧模型是否是 FSR 3.1（只支持 ×2/×4）</summary>
     public bool IsFsrIfModel => VfiCatalog.IsFsrModel(IfModel);
+
+    /// <summary>「目标帧率」输入行是否显示：未选模型、v2/v3 老模型与 FSR 3.1 不支持手动帧率，整行隐藏</summary>
+    public Microsoft.UI.Xaml.Visibility TargetFpsRowVis =>
+        string.IsNullOrEmpty(IfModel) || IfMultiplierLocked || IsFsrIfModel
+            ? Microsoft.UI.Xaml.Visibility.Collapsed
+            : Microsoft.UI.Xaml.Visibility.Visible;
 
     /// <summary>实际补帧比例：填了目标帧率就用 目标/源（可为小数），否则用整数倍率</summary>
     public double EffectiveRatio
@@ -2409,6 +2416,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsFsrIfModel));
         OnPropertyChanged(nameof(TargetFpsActive));
         OnPropertyChanged(nameof(TargetFpsEnabled));
+        OnPropertyChanged(nameof(TargetFpsRowVis));
         OnPropertyChanged(nameof(IfMultiplierEnabled));
         OnPropertyChanged(nameof(TargetFpsText));
         OnPropertyChanged(nameof(EffectiveRatio));
