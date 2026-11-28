@@ -60,12 +60,12 @@ public static class SrCatalog
             }),
 
         new("FSR（DX12，动漫/实拍通用）", "fsr3",
-            "A/N/Intel 通用 · AMD FidelityFX 时域放大 · 逐帧调用 Fsr3Upscaler.exe",
-            3,
+            "A/N/Intel 通用 · 速度优先 · 离线视频无运动矢量，实际是空域放大；画质请用 AI 超分",
+            2,
             new Variant[]
             {
                 new("FSR 3.1", new[] { 2, 3, 4 }, "fsr3",
-                    "跨显卡通用，2x/3x/4x 可选", 4),
+                    "跨显卡通用，2x/3x/4x 可选；速度优先，画质一般", 2),
             }),
 
         new("Real-CUGAN（ncnn，动漫）", "cugan",
