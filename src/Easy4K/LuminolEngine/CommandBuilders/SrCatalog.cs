@@ -124,6 +124,17 @@ public static class SrCatalog
                     "实拍向，速度最快", 3),
             }),
 
+        // FSR 3.1 超分：AMD FidelityFX 时域放大，DX12 后端，A/N/Intel 显卡通用。
+        // 离线逐帧没有运动矢量，工具侧用零 MV + 每帧 reset，等价空域放大（不会拖影）。
+        new("FSR 3.1（DX12，跨显卡）", "fsr3",
+            "A/N/Intel 通用 · AMD FidelityFX 时域放大 · 逐帧调用 Fsr3Upscaler.exe",
+            3,
+            new Variant[]
+            {
+                new("FSR 3.1 超分", new[] { 2, 3, 4 }, "fsr3",
+                    "跨显卡通用，2x/3x/4x 可选；需要 Tools\\FSR31 运行库", 4),
+            }),
+
         // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。
         // NVEncC/NGX 本身不区分 DLSS 代数，这里把 3/4/5 映射为 VSR 质量档（2/3/4）：
         // DLSS 3 = 速度优先、DLSS 4 = 均衡、DLSS 5 = 质量优先。
@@ -194,6 +205,10 @@ public static class SrCatalog
 
     /// <summary>该算法族是否为 DLSS（供 UI 在切换算法时做 NVIDIA 拦截）</summary>
     public static bool IsDlssFamily(int index) => At(index)?.ExeKey == "dlss";
+
+    /// <summary>该模型是否为 FSR 3.1（逐帧 DX12 工具，任意显卡）</summary>
+    public static bool IsFsr(string? modelName) =>
+        Find(modelName)?.Family.ExeKey == "fsr3";
 
     /// <summary>DLSS 超分模型 → NGX VSR 质量档（1~4）。ArgsTemplate 形如 dlss-vsr:3；
     /// 未知或旧模型返回默认 4（质量优先）。</summary>

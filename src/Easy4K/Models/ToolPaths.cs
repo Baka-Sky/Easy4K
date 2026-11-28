@@ -19,6 +19,8 @@ public sealed class ToolPaths
     public string RifeExe { get; set; } = "";
     public string RifeModelsRoot { get; set; } = "";
     public string NvEncExe { get; set; } = "";
+    /// <summary>FSR 3.1 离线超分工具（Tools\FSR31\Fsr3Upscaler.exe，DX12，任意显卡）</summary>
+    public string Fsr3UpscalerExe { get; set; } = "";
     /// <summary>便携 Python（Tools\python\python.exe）：音频超分（AudioSR）驱动脚本用它运行，
     /// 不存在时回退系统 python。补帧已统一走 NCNN（Vulkan），不再需要 PyTorch。</summary>
     public string PortablePythonExe { get; set; } = "";
@@ -88,6 +90,7 @@ public sealed class ToolPaths
         "waifu2x" => Waifu2xExe,
         "srmd" => SrmdExe,
         "realsr" => RealsrExe,
+        "fsr3" => Fsr3UpscalerExe,
         _ => "",
     };
 

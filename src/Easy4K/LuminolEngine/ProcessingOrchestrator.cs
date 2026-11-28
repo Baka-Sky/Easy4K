@@ -1123,6 +1123,51 @@ public sealed class ProcessingOrchestrator
         return (idx + frac) / stages.Count;
     }
 
+    /// <summary>阶段3-FSR：逐帧调用 DX12 版 FSR 3.1 工具（任意显卡）。
+    /// 复用超分阶段的断点/清理逻辑，产物直接写入 SrFrames。</summary>
+    private async Task<bool> Fsr3StageAsync(PipelineState st, CancellationToken ct)
+    {
+        var ctx = st.Ctx;
+        var exe = ctx.Tools.Fsr3UpscalerExe;
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+        {
+            Fail($"FSR 3.1 超分工具没有部署（{exe}）");
+            return false;
+        }
+        if (st.Cpu)
+        {
+            Fail("FSR 3.1 需要 DX12 显卡，CPU 模式不可用，请更换超分模型或关闭 CPU 模式");
+            return false;
+        }
+
+        var existingSr = CountFrames(st.SrFrames);
+        if (existingSr >= st.SrTarget)
+        {
+            _logger.Info("当前[超分]已完成 自动跳过此步骤");
+            return true;
+        }
+        if (existingSr > 0)
+        {
+            _logger.Warn("检测到上次超分未完整结束留下的中间文件，已自动清理，本次从超分重新开始");
+            await CleanPartialOutputAsync(st.SrFrames, ProcessStage.SuperRes, "FSR 3.1 超分中", ct);
+        }
+
+        _logger.Info($"读取拆分帧: {CountFrames(st.InputFrames)} 帧（{st.InputFrames}）");
+        _logger.Info($"读取超分模型: {ctx.SrModel}（倍率 ×{ctx.SrScale}）");
+        _logger.Info($"FSR 3.1 超分开始: {ctx.SrModel} ×{ctx.SrScale}（DX12，任意显卡）");
+        var args = $"--input \"{st.InputFrames}\" --output \"{st.SrFrames}\" --scale {ctx.SrScale}";
+        _logger.Command($"{Path.GetFileName(exe)} {args}");
+        var exit = await RunStageWithDirectoryPolling(ProcessStage.SuperRes, "FSR 3.1 超分中",
+            st.TotalFrames, exe, args, st.SrFrames, ct);
+        if (exit != 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            Fail("FSR 3.1 超分失败");
+            return false;
+        }
+        return true;
+    }
+
     /// <summary>阶段3 超分：读取拆分帧 → 模型 → 倍率 → 构建启动代码 → 超分中。
     /// CPU 模式下模型不支持 CPU 时询问用户（改用 GPU / 更换模型）。</summary>
     private async Task<bool> SuperResStageAsync(PipelineState st, CancellationToken ct)
@@ -1142,6 +1187,10 @@ public sealed class ProcessingOrchestrator
             _logger.Info("DLSS 超分：跳过逐帧超分阶段，合并后由 NVEncC NGX VSR 整段放大");
             return true;
         }
+
+        // FSR 3.1 超分：逐帧调用 DX12 工具（任意显卡），不走 ncnn
+        if (SrCatalog.IsFsr(ctx.SrModel))
+            return await Fsr3StageAsync(st, ct);
 
         var existingSr = CountFrames(srFrames);
         if (existingSr >= srTarget)
