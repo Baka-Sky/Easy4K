@@ -351,6 +351,9 @@ public partial class MainViewModel : ObservableObject
     /// <summary>开启 TensorRT 时关闭并禁用涡轮模式</summary>
     public bool TurboEnabledByTensorRt => !UseTensorRt;
 
+    /// <summary>开启 TensorRT 时涡轮模式卡片整体变灰（配合 TurboEnabledByTensorRt 禁用交互）</summary>
+    public double TurboPanelOpacity => UseTensorRt ? 0.45 : 1.0;
+
     /// <summary>当前算法的整体说明（面板右下角兜底文案）</summary>
     public string SrFamilyScene => SrCatalog.At(SrEngineIndex)?.Scene ?? "";
 
@@ -872,6 +875,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SrEnabledByTensorRt));
         OnPropertyChanged(nameof(SrPanelOpacity));
         OnPropertyChanged(nameof(TurboEnabledByTensorRt));
+        OnPropertyChanged(nameof(TurboPanelOpacity));
         OnPropertyChanged(nameof(IfEngines));
         RefreshSrModels();
     }
