@@ -126,12 +126,12 @@ public static class SrCatalog
 
         // FSR 3.1 超分：AMD FidelityFX 时域放大，DX12 后端，A/N/Intel 显卡通用。
         // 离线逐帧没有运动矢量，工具侧用零 MV + 每帧 reset，等价空域放大（不会拖影）。
-        new("FSR 3.1（DX12，跨显卡）", "fsr3",
+        new("FSR（DX12，全显卡通用）", "fsr3",
             "A/N/Intel 通用 · AMD FidelityFX 时域放大 · 逐帧调用 Fsr3Upscaler.exe",
             3,
             new Variant[]
             {
-                new("fsr31-upscale", new[] { 2, 3, 4 }, "fsr3",
+                new("FSR 3.1", new[] { 2, 3, 4 }, "fsr3",
                     "跨显卡通用，2x/3x/4x 可选；需要 Tools\\FSR31 运行库", 4),
             }),
 
@@ -143,11 +143,11 @@ public static class SrCatalog
             4,
             new Variant[]
             {
-                new("dlss3-vsr", new[] { 2, 3, 4 }, "dlss-vsr:2",
+                new("DLSS 3", new[] { 2, 3, 4 }, "dlss-vsr:2",
                     "DLSS 3：VSR 质量档 2，速度优先；需要 RTX 20 及以上", 3, 20),
-                new("dlss4-vsr", new[] { 2, 3, 4 }, "dlss-vsr:3",
+                new("DLSS 4", new[] { 2, 3, 4 }, "dlss-vsr:3",
                     "DLSS 4：VSR 质量档 3，速度与画质均衡；需要 RTX 40 及以上", 4, 40),
-                new("dlss5-vsr", new[] { 2, 3, 4 }, "dlss-vsr:4",
+                new("DLSS 5", new[] { 2, 3, 4 }, "dlss-vsr:4",
                     "DLSS 5：VSR 质量档 4，质量优先；需要 RTX 50 及以上", 5, 50),
             }),
     };
@@ -159,10 +159,10 @@ public static class SrCatalog
     /// 配置里残留旧名字时仍能对上模型，不会静默掉回默认。</summary>
     public static string NormalizeName(string? modelName) => modelName switch
     {
-        "DLSS 3 超分" => "dlss3-vsr",
-        "DLSS 4 超分" => "dlss4-vsr",
-        "DLSS 5 超分" => "dlss5-vsr",
-        "FSR 3.1 超分" => "fsr31-upscale",
+        "DLSS 3 超分" or "dlss3-vsr" => "DLSS 3",
+        "DLSS 4 超分" or "dlss4-vsr" => "DLSS 4",
+        "DLSS 5 超分" or "dlss5-vsr" => "DLSS 5",
+        "FSR 3.1 超分" or "fsr31-upscale" => "FSR 3.1",
         _ => modelName ?? "",
     };
 

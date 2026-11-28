@@ -86,12 +86,12 @@ public static class VfiCatalog
                 new("GIMM-VFI-F",   "gimm_f",   "FlowFormer 主干，无感知增强（指标向）", 3),
             }),
 
-        new("FSR 3.1（DX12，跨显卡）",
+        new("FSR（DX12，全显卡通用）",
             "A/N/Intel 通用 · FSR 3.1 Frame Generation · 仅支持 2 倍补帧",
             3,
             new Variant[]
             {
-                new("fsr31-fg", "fsr3_fg", "DX12 任意显卡；需要 Tools\\FSR31 运行库，2 倍插帧", 4),
+                new("FSR 3.1", "fsr3_fg", "DX12 任意显卡；需要 Tools\\FSR31 运行库，2 倍插帧", 4),
             }),
 
         // DLSS 补帧：不是帧目录推理，而是合并后用 NVEncC 的 NVOF FRUC 整段补帧。
@@ -101,9 +101,9 @@ public static class VfiCatalog
             4,
             new Variant[]
             {
-                new("dlss3-fruc", "dlss3_fruc", "DLSS 3：NVOF FRUC 整段补帧；需要 RTX 20 及以上", 3, 20),
-                new("dlss4-fruc", "dlss4_fruc", "DLSS 4：NVOF FRUC 整段补帧；需要 RTX 40 及以上", 4, 40),
-                new("dlss5-fruc", "dlss5_fruc", "DLSS 5：NVOF FRUC 整段补帧；需要 RTX 50 及以上", 5, 50),
+                new("DLSS 3", "dlss3_fruc", "DLSS 3：NVOF FRUC 整段补帧；需要 RTX 20 及以上", 3, 20),
+                new("DLSS 4", "dlss4_fruc", "DLSS 4：NVOF FRUC 整段补帧；需要 RTX 40 及以上", 4, 40),
+                new("DLSS 5", "dlss5_fruc", "DLSS 5：NVOF FRUC 整段补帧；需要 RTX 50 及以上", 5, 50),
             }),
     };
 
@@ -151,10 +151,10 @@ public static class VfiCatalog
     /// <summary>旧中文模型名 → 统一英文名（DLSS / FSR）</summary>
     public static string NormalizeName(string? modelName) => modelName switch
     {
-        "DLSS 3 补帧" => "dlss3-fruc",
-        "DLSS 4 补帧" => "dlss4-fruc",
-        "DLSS 5 补帧" => "dlss5-fruc",
-        "FSR 3.1 补帧" => "fsr31-fg",
+        "DLSS 3 补帧" or "dlss3-fruc" => "DLSS 3",
+        "DLSS 4 补帧" or "dlss4-fruc" => "DLSS 4",
+        "DLSS 5 补帧" or "dlss5-fruc" => "DLSS 5",
+        "FSR 3.1 补帧" or "fsr31-fg" => "FSR 3.1",
         _ => modelName ?? "",
     };
 
