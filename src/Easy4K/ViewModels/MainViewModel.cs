@@ -345,6 +345,9 @@ public partial class MainViewModel : ObservableObject
     /// <summary>开启 TensorRT 时禁用超分（TensorRT 只加速 PyTorch 轨补帧）</summary>
     public bool SrEnabledByTensorRt => !UseTensorRt;
 
+    /// <summary>开启 TensorRT 时超分设置面板整体变灰（配合 SrEnabledByTensorRt 禁用交互）</summary>
+    public double SrPanelOpacity => UseTensorRt ? 0.45 : 1.0;
+
     /// <summary>开启 TensorRT 时关闭并禁用涡轮模式</summary>
     public bool TurboEnabledByTensorRt => !UseTensorRt;
 
@@ -871,6 +874,7 @@ public partial class MainViewModel : ObservableObject
             TurboMode = false;
         }
         OnPropertyChanged(nameof(SrEnabledByTensorRt));
+        OnPropertyChanged(nameof(SrPanelOpacity));
         OnPropertyChanged(nameof(TurboEnabledByTensorRt));
         OnPropertyChanged(nameof(IfEngines));
         RefreshSrModels();

@@ -166,7 +166,9 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Style="{StaticResource CardBorder}">
+                    <Border Grid.Column="0" Style="{StaticResource CardBorder}"
+                            Opacity="{x:Bind Vm.SrPanelOpacity, Mode=OneWay}"
+                            IsHitTestVisible="{x:Bind Vm.SrEnabledByTensorRt, Mode=OneWay}">
                         <StackPanel Spacing="6">
                             <TextBlock Text="超分设置" Style="{StaticResource SectionTitle}"/>
                             <!-- 先选算法（引擎），再选该算法下的具体模型 -->
