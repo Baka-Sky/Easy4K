@@ -101,7 +101,35 @@ static bool SavePng(const std::wstring& path, const Image& img)
     frame->SetSize(img.w, img.h);
     WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppRGBA;
     frame->SetPixelFormat(&fmt);
-    HRESULT hr = frame->WritePixels(img.h, img.w * 4, (UINT)img.rgba.size(), (BYTE*)img.rgba.data());
+    // 编码器会把格式改成 BGRA/BGR，必须按其返回格式写；否则 R/B 互换造成整体偏色
+    std::vector<uint8_t> conv;
+    const BYTE* data = img.rgba.data();
+    UINT stride = img.w * 4;
+    if (IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGRA))
+    {
+        conv.resize(img.rgba.size());
+        for (size_t i = 0; i + 3 < img.rgba.size(); i += 4)
+        {
+            conv[i] = img.rgba[i + 2];
+            conv[i + 1] = img.rgba[i + 1];
+            conv[i + 2] = img.rgba[i];
+            conv[i + 3] = img.rgba[i + 3];
+        }
+        data = conv.data();
+    }
+    else if (IsEqualGUID(fmt, GUID_WICPixelFormat32bppBGR))
+    {
+        stride = img.w * 3;
+        conv.resize((size_t)img.w * img.h * 3);
+        for (size_t i = 0, o = 0; i + 3 < img.rgba.size(); i += 4, o += 3)
+        {
+            conv[o] = img.rgba[i + 2];
+            conv[o + 1] = img.rgba[i + 1];
+            conv[o + 2] = img.rgba[i];
+        }
+        data = conv.data();
+    }
+    HRESULT hr = frame->WritePixels(img.h, stride, (UINT)(stride * img.h), (BYTE*)data);
     frame->Commit();
     enc->Commit();
     if (props) props->Release();
@@ -529,6 +557,7 @@ int wmain(int argc, wchar_t** argv)
     int scale = 2;
     int multiplier = 2;
     bool fg = false;
+    bool roundtrip = false;
     float sharpness = 0.2f;
     for (int i = 1; i < argc; i++)
     {
@@ -539,6 +568,7 @@ int wmain(int argc, wchar_t** argv)
         else if (a == L"--scale") { if (i + 1 < argc) scale = _wtoi(argv[++i]); }
         else if (a == L"--sharpness") { if (i + 1 < argc) sharpness = (float)_wtof(argv[++i]); }
         else if (a == L"--fg") fg = true;
+        else if (a == L"--roundtrip") roundtrip = true;
         else if (a == L"--multiplier") { if (i + 1 < argc) multiplier = _wtoi(argv[++i]); }
     }
     if (inDir.empty() || outDir.empty() || scale < 1) Fail("usage: --input <dir> --output <dir> --scale N [--sharpness 0..1]");
@@ -550,6 +580,15 @@ int wmain(int argc, wchar_t** argv)
         if (e.is_regular_file() && e.path().extension() == L".png") files.push_back(e.path());
     std::sort(files.begin(), files.end());
     if (files.empty()) Fail("no PNG frames in input directory");
+
+    if (roundtrip)
+    {
+        InitWic();
+        Image im;
+        if (!LoadPng(files[0].wstring(), im)) Fail("load failed");
+        if (!SavePng((outDir / L"00000001.png").wstring(), im)) Fail("save failed");
+        return 0;
+    }
 
     if (fg)
     {
