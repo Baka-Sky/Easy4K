@@ -306,7 +306,7 @@ public sealed partial class MainPage : Page
         Vm.IfEngineIndex = IfFamilyFromVisibleIndex(IfEngineCombo.SelectedIndex);
         _suppressSrEngineEvent = false;
         _suppressIfEngineEvent = false;
-        if (sr.Count > 0 && SrEngineCombo.SelectedIndex >= 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
+        if (sr.Count > 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
         ReloadIfModelCombo();
     }
 
@@ -383,8 +383,22 @@ public sealed partial class MainPage : Page
         }
         IfModelCombo.SelectedItem = selected;
         Vm.IfModel = selected;
-        Vm.RefreshIfMultiplierLock(selected); // 重建后显式刷新倍率锁定（v2/v3 老模型禁用倍率）
+        Vm.RefreshIfMultiplierLock(selected); // 重建后显式刷新倍率锁定（v2/v3 老模型禁用倍率；FSR 只给 2/4）
+        RefreshIfMultiplierItems();           // FSR 3.1 只支持 ×2/×4，其他模型保留 2/3/4/5
         IfModelCombo.SelectionChanged += OnIfModelSelectionChanged;
+    }
+
+    /// <summary>按当前补帧模型重建倍率下拉项：FSR 3.1 只保留 ×2/×4，其他模型给 ×2/×3/×4/×5。</summary>
+    private void RefreshIfMultiplierItems()
+    {
+        var values = Vm.IsFsrIfModel ? new[] { 2, 4 } : new[] { 2, 3, 4, 5 };
+        var current = IfMultiplierCombo.Items.OfType<int>().ToList();
+        if (!current.SequenceEqual(values))
+        {
+            IfMultiplierCombo.Items.Clear();
+            foreach (var v in values) IfMultiplierCombo.Items.Add(v);
+        }
+        IfMultiplierCombo.SelectedItem = Vm.IfMultiplier;
     }
 
     private void OnIfModelSelectionChanged(object sender, SelectionChangedEventArgs e)

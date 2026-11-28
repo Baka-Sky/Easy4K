@@ -440,11 +440,14 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(FinalOutputName))]
     private double _targetFps;
 
-    /// <summary>目标帧率是否生效（填了正数且模型支持自定义帧数）</summary>
-    public bool TargetFpsActive => TargetFps > 0 && !IfMultiplierLocked;
+    /// <summary>目标帧率是否生效（FSR 3.1 只按 ×2/×4 倍率补帧，填了目标帧率也不生效）</summary>
+    public bool TargetFpsActive => TargetFps > 0 && !IfMultiplierLocked && !IsFsrIfModel;
 
-    /// <summary>目标帧率输入框是否可用（v2/v3 老模型不支持自定义帧数，禁用）</summary>
-    public bool TargetFpsEnabled => !IfMultiplierLocked;
+    /// <summary>目标帧率输入框是否可用（v2/v3 老模型与 FSR 3.1 不支持自定义帧率，禁用）</summary>
+    public bool TargetFpsEnabled => !IfMultiplierLocked && !IsFsrIfModel;
+
+    /// <summary>当前补帧模型是否是 FSR 3.1（只支持 ×2/×4）</summary>
+    public bool IsFsrIfModel => VfiCatalog.IsFsrModel(IfModel);
 
     /// <summary>实际补帧比例：填了目标帧率就用 目标/源（可为小数），否则用整数倍率</summary>
     public double EffectiveRatio
@@ -1393,6 +1396,8 @@ public partial class MainViewModel : ObservableObject
                 return $"目标 {TargetFps:0.##} fps ≈ {EffectiveRatio:0.###}×（共 {ExpectedIfFrames} 帧，源 {Video.FrameRate:0.##} fps）";
             if (TargetFps > 0 && IfMultiplierLocked)
                 return $"该模型仅支持 ×2（{Video.FrameRate * 2:0.00} fps），已忽略目标帧率 {TargetFps:0.##}";
+            if (TargetFps > 0 && IsFsrIfModel)
+                return $"FSR 3.1 只支持 ×2/×4（{Video.FrameRate * IfMultiplier:0.00} fps），已忽略目标帧率 {TargetFps:0.##}";
             return $"{Video.FrameRate * IfMultiplier:0.00} fps（×{IfMultiplier}，共 {ExpectedIfFrames} 帧）";
         }
     }
@@ -2400,21 +2405,37 @@ public partial class MainViewModel : ObservableObject
     {
         // v2/v3 老模型仅支持 2 倍补帧：锁定倍率并强制 x2；模型即时保存到配置
         RefreshIfMultiplierLock(value);
+        // FSR 3.1 会限制倍率档位并禁用目标帧率：相关派生属性一起刷新
+        OnPropertyChanged(nameof(IsFsrIfModel));
+        OnPropertyChanged(nameof(TargetFpsActive));
+        OnPropertyChanged(nameof(TargetFpsEnabled));
+        OnPropertyChanged(nameof(IfMultiplierEnabled));
+        OnPropertyChanged(nameof(TargetFpsText));
+        OnPropertyChanged(nameof(EffectiveRatio));
+        OnPropertyChanged(nameof(EffectiveOutFps));
+        OnPropertyChanged(nameof(ExpectedIfFrames));
+        OnPropertyChanged(nameof(FinalOutputName));
         // 开启 TensorRT 后会把模型清空等用户重选，别把空值覆盖掉配置里的默认模型
         if (!string.IsNullOrEmpty(value)) _app.DefaultIfModel = value;
         _settings.Save(_app, _pathConfig);
         UpdateWarnings();
     }
 
-    /// <summary>仅支持 ×2 的补帧模型（v2/v3 老模型、FSR 3.1）：锁定倍率并强制 x2（显式调用，不依赖属性通知时序）</summary>
+    /// <summary>仅支持 ×2 的补帧模型（v2/v3 老模型）：锁定倍率并强制 x2；
+    /// FSR 3.1 只允许 ×2/×4，不锁倍率但把其他档位纠正回 2（显式调用，不依赖属性通知时序）</summary>
     public void RefreshIfMultiplierLock(string model)
     {
         var oldModel = model.StartsWith("rife-v", StringComparison.OrdinalIgnoreCase)
             && !model.StartsWith("rife-v4", StringComparison.OrdinalIgnoreCase);
-        // FSR 3.1 Frame Generation 只有 2x：倍率下拉框与目标帧率一起锁死，免得选了 3x/4x 被后端静默改成 2x
-        var only2x = oldModel || VfiCatalog.IsFsrModel(model);
-        IfMultiplierLocked = only2x;
-        if (only2x && IfMultiplier != 2) IfMultiplier = 2;
+        IfMultiplierLocked = oldModel;
+        if (oldModel)
+        {
+            if (IfMultiplier != 2) IfMultiplier = 2;
+            return;
+        }
+        // FSR 3.1 Frame Generation 原生只有 2x；4x 由两次 2x 串联得到，3x/5x 不支持
+        if (VfiCatalog.IsFsrModel(model) && IfMultiplier != 2 && IfMultiplier != 4)
+            IfMultiplier = 2;
     }
 
     partial void OnSrModelChanged(string value)

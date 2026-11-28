@@ -281,13 +281,13 @@ public sealed class ProcessingOrchestrator
             else if (ctx.IfMultiplier != 2)
                 _logger.Warn($"模型 {ctx.IfModel} 仅支持 2 倍补帧，本次已按 x2 处理");
         }
-        // FSR 3.1 Frame Generation 当前只做 2 倍插帧
+        // FSR 3.1 Frame Generation 原生只有 2x：4x 由两次 2x 串联，3x/5x 不支持
         var fsrFg = VfiCatalog.IsFsrModel(ctx.IfModel);
         if (fsrFg)
         {
-            st.IfRatio = 2;
-            if (ctx.Options.TargetFps > 0 || ctx.IfMultiplier != 2)
-                _logger.Warn($"模型 {ctx.IfModel} 当前仅支持 2 倍补帧，本次已按 x2 处理");
+            st.IfRatio = ctx.IfMultiplier == 4 ? 4 : 2;
+            if (ctx.Options.TargetFps > 0 || ctx.IfMultiplier != st.IfRatio)
+                _logger.Warn($"模型 {ctx.IfModel} 仅支持 2x/4x 补帧，本次已按 x{st.IfRatio} 处理");
         }
         if (st.IfRatio < 1) st.IfRatio = 1;
         st.IfMult = Math.Max(1, (int)Math.Round(st.IfRatio));
@@ -1193,8 +1193,9 @@ public sealed class ProcessingOrchestrator
             return false;
         }
 
-        _logger.Info($"FSR 3.1 补帧开始: {ctx.IfModel} ×2（DX12，任意显卡）");
-        var args = $"--fg --input \"{inputDir}\" --output \"{st.IfFrames}\" --multiplier 2";
+        var mult = st.IfMult == 4 ? 4 : 2;
+        _logger.Info($"FSR 3.1 补帧开始: {ctx.IfModel} ×{mult}（DX12，任意显卡）");
+        var args = $"--fg --input \"{inputDir}\" --output \"{st.IfFrames}\" --multiplier {mult}";
         _logger.Command($"{Path.GetFileName(exe)} {args}");
         var exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中",
             st.IfTarget, exe, args, st.IfFrames, ct);

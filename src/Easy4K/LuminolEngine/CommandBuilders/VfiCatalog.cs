@@ -51,11 +51,11 @@ public static class VfiCatalog
             Array.Empty<Variant>()),
 
         new("FSR（DX12，全显卡通用）",
-            "A/N/Intel 通用 · FSR 3.1 Frame Generation · 仅支持 2 倍补帧",
+            "A/N/Intel 通用 · FSR 3.1 Frame Generation · 支持 2x/4x 补帧（4x 由两次 2x 串联）",
             3,
             new Variant[]
             {
-                new("FSR 3.1", "fsr3_fg", "DX12 任意显卡，2 倍插帧", 4),
+                new("FSR 3.1", "fsr3_fg", "DX12 任意显卡，2x/4x 插帧", 4),
             }),
 
 
