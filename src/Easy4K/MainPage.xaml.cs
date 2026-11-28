@@ -104,8 +104,10 @@ public sealed partial class MainPage : Page
             ifFamily = 0;
         _suppressIfEngineEvent = true;
         IfEngineCombo.ItemsSource = Vm.IfEngines.ToList();
-        IfEngineCombo.SelectedIndex = ifFamily;
-        Vm.IfEngineIndex = ifFamily;
+        var ifVisible = IfVisibleIndexFromFamily(ifFamily);
+        IfEngineCombo.SelectedIndex = ifVisible;
+        var ifFull = IfFamilyFromVisibleIndex(ifVisible);
+        Vm.IfEngineIndex = ifFull < 0 ? 0 : ifFull;
         _suppressIfEngineEvent = false;
         ReloadIfModelCombo();
 
@@ -152,20 +154,23 @@ public sealed partial class MainPage : Page
         if (_suppressIfEngineEvent) return;
         var idx = IfEngineCombo.SelectedIndex;
         if (idx < 0) return;
+        // 下拉框可能只显示部分种类（开启 TensorRT 时），先换算成完整列表索引
+        var familyIdx = IfFamilyFromVisibleIndex(idx);
+        if (familyIdx < 0) return;
         // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(idx) && !Vm.VfiTorchUsable
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable
             && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
         {
             await WarnTorchEngineNeedsNvidiaAsync();
             return;
         }
         // DLSS 补帧走 NVEncC NVOF FRUC（视频级），需要 NVIDIA RTX
-        if (EnforceGpuGating && VfiCatalog.IsDlssFamily(idx) && !Vm.DlssAvailable)
+        if (EnforceGpuGating && VfiCatalog.IsDlssFamily(familyIdx) && !Vm.DlssAvailable)
         {
             await WarnDlssIfNeedsNvidiaAsync();
             return;
         }
-        Vm.IfEngineIndex = idx;
+        Vm.IfEngineIndex = familyIdx;
         ReloadIfModelCombo();
     }
 
@@ -287,12 +292,32 @@ public sealed partial class MainPage : Page
         SrEngineCombo.SelectedIndex = sr.Count > 0 ? Math.Clamp(Vm.SrEngineIndex, 0, sr.Count - 1) : -1;
         var iff = Vm.IfEngines.ToList();
         IfEngineCombo.ItemsSource = iff;
-        IfEngineCombo.SelectedIndex = iff.Count > 0 ? Math.Clamp(Vm.IfEngineIndex, 0, iff.Count - 1) : -1;
-        Vm.IfEngineIndex = IfEngineCombo.SelectedIndex < 0 ? 0 : IfEngineCombo.SelectedIndex;
+        var ifVisible = IfVisibleIndexFromFamily(Vm.IfEngineIndex);
+        IfEngineCombo.SelectedIndex = iff.Count > 0 ? ifVisible : -1;
+        var ifFull = IfFamilyFromVisibleIndex(IfEngineCombo.SelectedIndex);
+        Vm.IfEngineIndex = ifFull < 0 ? 0 : ifFull;
         _suppressSrEngineEvent = false;
         _suppressIfEngineEvent = false;
         if (sr.Count > 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
         ReloadIfModelCombo();
+    }
+
+    /// <summary>完整列表里的种类索引 → 下拉框里的可见索引（开启 TensorRT 后下拉框只显示部分种类）；
+    /// 当前种类被过滤掉时退回第一项。</summary>
+    private int IfVisibleIndexFromFamily(int familyIndex)
+    {
+        var label = VfiCatalog.At(familyIndex)?.Label;
+        var visible = Vm.IfEngines.ToList();
+        var idx = label is null ? -1 : visible.IndexOf(label);
+        return idx < 0 ? 0 : idx;
+    }
+
+    /// <summary>下拉框里的可见索引 → 完整列表里的种类索引；无效时返回 -1。</summary>
+    private int IfFamilyFromVisibleIndex(int visibleIndex)
+    {
+        var visible = Vm.IfEngines;
+        if (visibleIndex < 0 || visibleIndex >= visible.Count) return -1;
+        return VfiCatalog.IndexOfLabel(visible[visibleIndex]);
     }
 
     /// <summary>单文件「精度」下拉框：CPU 处理模式下不能选 fp16（FP16 权重包只能在 GPU 上跑）。

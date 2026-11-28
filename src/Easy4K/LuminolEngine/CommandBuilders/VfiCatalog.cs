@@ -126,6 +126,16 @@ public static class VfiCatalog
     public static Family? At(int index) =>
         index >= 0 && index < Families.Count ? Families[index] : null;
 
+    /// <summary>种类名 → 在 Families 里的索引（开启 TensorRT 后下拉框只显示部分种类，
+    /// 需要用它把下拉框里的可见索引换算回完整列表索引）；找不到返回 -1</summary>
+    public static int IndexOfLabel(string? label)
+    {
+        if (string.IsNullOrEmpty(label)) return -1;
+        for (var i = 0; i < Families.Count; i++)
+            if (Families[i].Label == label) return i;
+        return -1;
+    }
+
     /// <summary>模型名 → 所属模型族在 Families 里的索引；找不到（包括 NCNN 族的模型）返回 0。
     /// 启动时用它把「种类」下拉框对齐到配置里保存的模型 —— 否则选了 PyTorch 轨模型（RIFE / DRBA /
     /// GMFSS / GIMM-VFI）重启后会被打回 NCNN 族，而且回落的选中值还会把 DefaultIfModel 覆盖掉。</summary>
