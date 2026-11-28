@@ -12,6 +12,9 @@ public partial class App : Application
 {
     private Window? _window;
 
+    /// <summary>调试开关（--hold-splash）：自检完成后停留在启动画面，不进入主界面，方便查看启动图效果。</summary>
+    private static bool HoldSplashForTesting;
+
     // 简易服务定位器：MainPage 通过 App.Services 访问 ViewModel
     public static MainViewModel Services { get; private set; } = null!;
     public static MainWindow MainWindow { get; private set; } = null!;
@@ -72,6 +75,9 @@ public partial class App : Application
         // 测试开关：--force-dlss 允许在 A 卡上走 DLSS 流程，验证命令构造与真实失败信息
         ProcessingOrchestrator.ForceDlssForTesting = Environment.GetCommandLineArgs()
             .Any(a => a.Equals("--force-dlss", StringComparison.OrdinalIgnoreCase));
+        // 测试开关：--hold-splash 自检后停在启动画面，方便查看/截图启动图
+        HoldSplashForTesting = Environment.GetCommandLineArgs()
+            .Any(a => a.Equals("--hold-splash", StringComparison.OrdinalIgnoreCase));
 
         // 装配服务链
         var settingsSvc = new SettingsService();
@@ -292,6 +298,9 @@ public partial class App : Application
 
             var remain = TimeSpan.FromSeconds(2) - sw.Elapsed;
             if (remain > TimeSpan.Zero) await Task.Delay(remain);
+
+            // 调试：--hold-splash 时自检通过也停在启动画面，不打开主界面（点右上角 ✕ 退出）
+            if (HoldSplashForTesting) return;
 
             OpenMainWindow();
             try { splash.Close(); } catch { }
