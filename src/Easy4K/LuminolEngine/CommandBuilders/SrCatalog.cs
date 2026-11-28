@@ -126,7 +126,7 @@ public static class SrCatalog
 
         // FSR 3.1 超分：AMD FidelityFX 时域放大，DX12 后端，A/N/Intel 显卡通用。
         // 离线逐帧没有运动矢量，工具侧用零 MV + 每帧 reset，等价空域放大（不会拖影）。
-        new("FSR（DX12，全显卡通用）", "fsr3",
+        new("FSR（DX12，动漫/实拍通用）", "fsr3",
             "A/N/Intel 通用 · AMD FidelityFX 时域放大 · 逐帧调用 Fsr3Upscaler.exe",
             3,
             new Variant[]
@@ -138,7 +138,7 @@ public static class SrCatalog
         // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。
         // NVEncC/NGX 本身不区分 DLSS 代数，这里把 3/4/5 映射为 VSR 质量档（2/3/4）：
         // DLSS 3 = 速度优先、DLSS 4 = 均衡、DLSS 5 = 质量优先。
-        new("DLSS（NGX VSR，仅 NVIDIA RTX）", "dlss",
+        new("DLSS（NGX VSR，动漫/实拍通用）", "dlss",
             "NVIDIA RTX 专用 · 合并后由 NVEncC NGX VSR 整段重建；A 卡 / 核显无法使用",
             4,
             new Variant[]
