@@ -1156,7 +1156,7 @@ public sealed class ProcessingOrchestrator
         if (existingSr > 0)
         {
             _logger.Warn("检测到上次超分未完整结束留下的中间文件，已自动清理，本次从超分重新开始");
-            await CleanPartialOutputAsync(st.SrFrames, ProcessStage.SuperRes, "FSR 3.1 超分中", ct);
+            await CleanPartialOutputAsync(st.SrFrames, ProcessStage.SuperRes, "超分中", ct);
         }
 
         _logger.Info($"读取拆分帧: {CountFrames(st.InputFrames)} 帧（{st.InputFrames}）");
@@ -1164,7 +1164,7 @@ public sealed class ProcessingOrchestrator
         _logger.Info($"FSR 3.1 超分开始: {ctx.SrModel} ×{ctx.SrScale}（DX12，任意显卡）");
         var args = $"--input \"{st.InputFrames}\" --output \"{st.SrFrames}\" --scale {ctx.SrScale}";
         _logger.Command($"{Path.GetFileName(exe)} {args}");
-        var exit = await RunStageWithDirectoryPolling(ProcessStage.SuperRes, "FSR 3.1 超分中",
+        var exit = await RunStageWithDirectoryPolling(ProcessStage.SuperRes, "超分中",
             st.TotalFrames, exe, args, st.SrFrames, ct);
         if (exit != 0)
         {
@@ -1195,7 +1195,7 @@ public sealed class ProcessingOrchestrator
         _logger.Info($"FSR 3.1 补帧开始: {ctx.IfModel} ×2（DX12，任意显卡）");
         var args = $"--fg --input \"{inputDir}\" --output \"{st.IfFrames}\" --multiplier 2";
         _logger.Command($"{Path.GetFileName(exe)} {args}");
-        var exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "FSR 3.1 补帧中",
+        var exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中",
             st.IfTarget, exe, args, st.IfFrames, ct);
         if (exit != 0)
         {
@@ -1874,7 +1874,7 @@ public sealed class ProcessingOrchestrator
             wantSr ? st.OutWidth : 0, wantSr ? st.OutHeight : 0,
             wantFi ? st.OutFps : 0, copySubtitles,
             vsrQuality: SrCatalog.DlssQuality(ctx.SrModel));
-        var label = wantSr && wantFi ? "DLSS 超分+补帧中" : wantSr ? "DLSS 超分中" : "DLSS 补帧中";
+        var label = wantSr && wantFi ? "超分+补帧中" : wantSr ? "超分中" : "补帧中";
         _logger.Info($"{label}: {targetText}");
         _logger.Command($"NVEncC64 {args}");
 
