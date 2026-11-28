@@ -143,6 +143,8 @@ public partial class MainViewModel : ObservableObject
 
         // 「算法」下拉框要对齐到配置里保存的模型，否则启动后算法显示 Real-ESRGAN、模型却是别的引擎的
         _srEngineIndex = SrCatalog.FamilyIndexOf(_srModel);
+        // 开启 TensorRT 且还没选超分模型：算法也不预选（与补帧一致）
+        if (_useTensorRt && string.IsNullOrEmpty(_srModel)) _srEngineIndex = -1;
         // 保存的倍率可能不被这个算法支持（如 RealSR 只有 4x）→ 先夹到合法档位再建列表
         var initScales = SupportedSrScales();
         if (initScales.Count > 0 && !initScales.Contains(_srScale))
@@ -874,14 +876,22 @@ public partial class MainViewModel : ObservableObject
         {
             SuperResolution = false;
             TurboMode = false;
-            // 开启后默认不预选补帧种类与模型：可加速的只有 PyTorch 轨，先让用户自己选
+            // 开启后默认不预选补帧/超分的种类与模型：可加速的只有 PyTorch 轨，先让用户自己选
             IfEngineIndex = -1;
             IfModel = "";
+            SrEngineIndex = -1;
+            SrModel = "";
         }
-        else if (IfEngineIndex < 0)
+        else
         {
-            // 关闭 TensorRT：种类回到 NCNN-RIFE，模型由主页重建下拉框时按默认值恢复
-            IfEngineIndex = 0;
+            // 关闭 TensorRT：种类/算法按配置里的默认模型恢复，模型由重建下拉框时选中
+            if (IfEngineIndex < 0)
+                IfEngineIndex = VfiCatalog.FamilyIndexOf(_app.DefaultIfModel);
+            if (SrEngineIndex < 0)
+            {
+                SrEngineIndex = SrCatalog.FamilyIndexOf(_app.DefaultSrModel);
+                SrModel = _app.DefaultSrModel;
+            }
         }
         OnPropertyChanged(nameof(SrEnabledByTensorRt));
         OnPropertyChanged(nameof(SrPanelOpacity));
@@ -2407,7 +2417,8 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSrModelChanged(string value)
     {
-        _app.DefaultSrModel = value;
+        // 开启 TensorRT 后会把模型清空等用户重选，别把空值覆盖掉配置里的默认模型
+        if (!string.IsNullOrEmpty(value)) _app.DefaultSrModel = value;
         _settings.Save(_app, _pathConfig);
 
         // 单倍率模型的权重自带倍率（Real-ESRGAN / waifu2x / RealSR / SRMD 都是"一个模型对应一个倍率"）：

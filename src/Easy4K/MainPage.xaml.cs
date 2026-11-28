@@ -294,7 +294,10 @@ public sealed partial class MainPage : Page
         _suppressIfEngineEvent = true;
         var sr = Vm.SrEngines.ToList();
         SrEngineCombo.ItemsSource = sr;
-        SrEngineCombo.SelectedIndex = sr.Count > 0 ? Math.Clamp(Vm.SrEngineIndex, 0, sr.Count - 1) : -1;
+        // SrEngineIndex = -1 表示「未选择算法」（开启 TensorRT 后的初始状态）
+        SrEngineCombo.SelectedIndex = sr.Count > 0 && Vm.SrEngineIndex >= 0
+            ? Math.Clamp(Vm.SrEngineIndex, 0, sr.Count - 1)
+            : -1;
         var iff = Vm.IfEngines.ToList();
         IfEngineCombo.ItemsSource = iff;
         // IfEngineIndex = -1 表示「未选择种类」（开启 TensorRT 后的初始状态）
@@ -303,7 +306,7 @@ public sealed partial class MainPage : Page
         Vm.IfEngineIndex = IfFamilyFromVisibleIndex(IfEngineCombo.SelectedIndex);
         _suppressSrEngineEvent = false;
         _suppressIfEngineEvent = false;
-        if (sr.Count > 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
+        if (sr.Count > 0 && SrEngineCombo.SelectedIndex >= 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
         ReloadIfModelCombo();
     }
 
