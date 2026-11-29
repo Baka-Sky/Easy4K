@@ -241,7 +241,7 @@
                                     <TextBlock Text="{x:Bind Vm.SrDecodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                <Slider Minimum="{x:Bind Vm.SrThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
                                         IsEnabled="{x:Bind Vm.SrThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.SrDecodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>
@@ -251,7 +251,7 @@
                                     <TextBlock Text="{x:Bind Vm.SrEncodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                <Slider Minimum="{x:Bind Vm.SrThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
                                         IsEnabled="{x:Bind Vm.SrThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.SrEncodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>
@@ -269,7 +269,7 @@
                                     <TextBlock Text="{x:Bind Vm.IfDecodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                <Slider Minimum="{x:Bind Vm.IfThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
                                         IsEnabled="{x:Bind Vm.IfThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.IfDecodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>
@@ -279,7 +279,7 @@
                                     <TextBlock Text="{x:Bind Vm.IfEncodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                <Slider Minimum="{x:Bind Vm.IfThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
                                         IsEnabled="{x:Bind Vm.IfThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.IfEncodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>

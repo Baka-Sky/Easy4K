@@ -1022,11 +1022,17 @@ public partial class MainViewModel : ObservableObject
     /// <summary>「流水线 GPU」下拉项：自动 + 系统枚举到的每块显卡（带显卡名字）</summary>
     public IReadOnlyList<string> PipelineGpuOptions { get; }
 
-    /// <summary>滑块绑定用 double 代理（WinUI Slider.Value 是 double，x:Bind 不能直接绑 int）</summary>
-    public double SrDecodeThreadsSlide { get => SrDecodeThreads; set => SrDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
-    public double SrEncodeThreadsSlide { get => SrEncodeThreads; set => SrEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
-    public double IfDecodeThreadsSlide { get => IfDecodeThreads; set => IfDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
-    public double IfEncodeThreadsSlide { get => IfEncodeThreads; set => IfEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
+    /// <summary>滑块绑定用 double 代理（WinUI Slider.Value 是 double，x:Bind 不能直接绑 int）。
+    /// 模型不支持线程参数时返回 0，与数值文本的「0」保持一致（同时 Minimum 会切到 0）；
+    /// 此时 setter 直接忽略写回，避免把用户原来的线程数改成 0/1。</summary>
+    public double SrDecodeThreadsSlide { get => SrUsesExternalEngine ? 0 : SrDecodeThreads; set { if (!SrUsesExternalEngine) SrDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
+    public double SrEncodeThreadsSlide { get => SrUsesExternalEngine ? 0 : SrEncodeThreads; set { if (!SrUsesExternalEngine) SrEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
+    public double IfDecodeThreadsSlide { get => IfUsesExternalEngine ? 0 : IfDecodeThreads; set { if (!IfUsesExternalEngine) IfDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
+    public double IfEncodeThreadsSlide { get => IfUsesExternalEngine ? 0 : IfEncodeThreads; set { if (!IfUsesExternalEngine) IfEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
+
+    /// <summary>滑块最小值：不支持线程参数时为 0，让滑块停在最左端与数值 0 对齐</summary>
+    public double SrThreadsSliderMin => SrUsesExternalEngine ? 0 : 1;
+    public double IfThreadsSliderMin => IfUsesExternalEngine ? 0 : 1;
 
     /// <summary>当前超分模型是否走外部工具（FSR / DLSS），这类模型不用 NCNN 的 -j 线程参数</summary>
     public bool SrUsesExternalEngine => SrCatalog.IsFsr(SrModel) || SrCatalog.IsDlss(SrModel);
@@ -2457,6 +2463,9 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IfDecodeText));
         OnPropertyChanged(nameof(IfEncodeText));
         OnPropertyChanged(nameof(IfThreadsOpacity));
+        OnPropertyChanged(nameof(IfThreadsSliderMin));
+        OnPropertyChanged(nameof(IfDecodeThreadsSlide));
+        OnPropertyChanged(nameof(IfEncodeThreadsSlide));
         OnPropertyChanged(nameof(TargetFpsActive));
         OnPropertyChanged(nameof(TargetFpsEnabled));
         OnPropertyChanged(nameof(TargetFpsRowVis));
@@ -2514,6 +2523,9 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SrDecodeText));
         OnPropertyChanged(nameof(SrEncodeText));
         OnPropertyChanged(nameof(SrThreadsOpacity));
+        OnPropertyChanged(nameof(SrThreadsSliderMin));
+        OnPropertyChanged(nameof(SrDecodeThreadsSlide));
+        OnPropertyChanged(nameof(SrEncodeThreadsSlide));
 
         // 单倍率模型的权重自带倍率（Real-ESRGAN / waifu2x / RealSR / SRMD 都是"一个模型对应一个倍率"）：
         // 模型变了就把倍率同步过去。否则从 ×3/×4 切到 waifu2x（只有 ×2）时，倍率框和「输出分辨率」
