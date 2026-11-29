@@ -149,6 +149,12 @@ public partial class MainViewModel : ObservableObject
         var initScales = SupportedSrScales();
         if (initScales.Count > 0 && !initScales.Contains(_srScale))
             _srScale = initScales.OrderBy(x => Math.Abs(x - _srScale)).First();
+        // 单文件卡片：恢复上次的种类 / 图片倍率与模型 / 音频精度
+        _sfKindIndex = Math.Clamp(app.SfKindIndex, 0, 3);
+        _sfImageScale = Math.Clamp(app.SfImageScale, 2, 4);
+        _sfImageModel = SrCatalog.NormalizeName(app.SfImageModel);
+        _sfAudioPrecision = string.Equals(app.SfAudioPrecision, "fp32", StringComparison.OrdinalIgnoreCase) ? "fp32" : "fp16";
+
         RefreshSrModels();
         RefreshSfImageModels();
 
@@ -1888,7 +1894,21 @@ public partial class MainViewModel : ObservableObject
     partial void OnSfAudioPrecisionChanged(string value)
     {
         var canonical = string.Equals(value, "fp32", StringComparison.OrdinalIgnoreCase) ? "fp32" : "fp16";
-        if (!string.Equals(canonical, value, StringComparison.Ordinal)) SfAudioPrecision = canonical;
+        if (!string.Equals(canonical, value, StringComparison.Ordinal)) { SfAudioPrecision = canonical; return; }
+        _app.SfAudioPrecision = canonical;
+        _settings.Save(_app, _pathConfig);
+    }
+
+    partial void OnSfKindIndexChanged(int value)
+    {
+        _app.SfKindIndex = Math.Clamp(value, 0, 3);
+        _settings.Save(_app, _pathConfig);
+    }
+
+    partial void OnSfImageModelChanged(string value)
+    {
+        _app.SfImageModel = value ?? "";
+        _settings.Save(_app, _pathConfig);
     }
 
     /// <summary>单文件任务状态文案（显示在卡片里；详细输出在「进行中」页日志）</summary>
@@ -2015,7 +2035,12 @@ public partial class MainViewModel : ObservableObject
         else SfImageModel = SfImageModels.Count > 0 ? SfImageModels[0] : "";
     }
 
-    partial void OnSfImageScaleChanged(int value) => RefreshSfImageModels();
+    partial void OnSfImageScaleChanged(int value)
+    {
+        _app.SfImageScale = Math.Clamp(value, 2, 4);
+        _settings.Save(_app, _pathConfig);
+        RefreshSfImageModels();
+    }
 
     /// <summary>开始单文件超分：图片走 Real-ESRGAN，音频走 AudioSR</summary>
     public async Task StartSingleFileAsync()

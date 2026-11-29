@@ -131,6 +131,16 @@ public sealed class AppSettings
     /// <summary>精度档：fp16 = 低精度性能模式（仅 GPU）；fp32 = 高精度完美模式（CPU/GPU 均可）</summary>
     public string AudioSrPrecision { get; set; } = "fp16";
 
+    // ===================== 单文件超分（主页「单文件」卡片） =====================
+    /// <summary>单文件种类：0 图片 / 1 音频 / 2 视频音频超分 / 3 视频 HDR</summary>
+    public int SfKindIndex { get; set; }
+    /// <summary>单文件图片超分倍率（2/3/4）</summary>
+    public int SfImageScale { get; set; } = 2;
+    /// <summary>单文件图片超分模型名（如 realesr-animevideov3-x2）</summary>
+    public string SfImageModel { get; set; } = "";
+    /// <summary>单文件音频超分精度：fp16 = 低精度性能模式 / fp32 = 高精度完美模式</summary>
+    public string SfAudioPrecision { get; set; } = "fp16";
+
     // ===================== 涡轮模式 =====================
     /// <summary>涡轮模式：帧序列按块切分，超分与补帧两条 GPU 流水经有界队列同时推进（CPU 侧负责准备块输入）。
     /// 数据吞吐很大，要求临时目录位于固态存储介质。</summary>
