@@ -107,6 +107,7 @@ public partial class MainViewModel : ObservableObject
         _useTensorRt = app.UseTensorRt;
         _useCpuProcessing = app.UseCpuProcessing;
         _sceneGuardEnabled = app.SceneGuardEnabled;
+        _reverseSrIfOrder = app.ReverseSrIfOrder;
         _noReport = !app.ReportEnabled;
         _reportAutoOpen = app.ReportAutoOpen;
         _skipStartupSelfTest = !app.StartupSelfTest;
@@ -816,6 +817,10 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(StartBlockReasonVis))]
     private bool _sceneGuardEnabled;
 
+    /// <summary>倒转超分/补帧流水线：开启后先补帧后超分（仅超分与补帧都走帧级处理时生效）</summary>
+    [ObservableProperty]
+    private bool _reverseSrIfOrder;
+
     /// <summary>勾选=处理完成后不生成 HTML 配置文件(报告)（反相存入配置 ReportEnabled，与向导第4/5步同一开关）</summary>
     [ObservableProperty]
     private bool _noReport;
@@ -956,6 +961,15 @@ public partial class MainViewModel : ObservableObject
         _logger.Info(value
             ? "已开启转场保护：补帧前用 PySceneDetect 检测镜头切换，转场处不插值"
             : "已关闭转场保护：转场帧照常插值（可能出现跨镜头鬼影）");
+    }
+
+    partial void OnReverseSrIfOrderChanged(bool value)
+    {
+        _app.ReverseSrIfOrder = value;
+        _settings.Save(_app, _pathConfig);
+        _logger.Info(value
+            ? "已开启倒转流水线：先补帧后超分（补帧在原分辨率跑，超分在补帧产物上跑）"
+            : "已关闭倒转流水线：恢复先超分后补帧");
     }
 
     partial void OnNoReportChanged(bool value)

@@ -141,6 +141,10 @@ public sealed class AppSettings
     /// <summary>单文件音频超分精度：fp16 = 低精度性能模式 / fp32 = 高精度完美模式</summary>
     public string SfAudioPrecision { get; set; } = "fp16";
 
+    /// <summary>倒转超分/补帧流水线：默认先超分后补帧；开启后先补帧后超分。
+    /// 仅在超分与补帧都走帧级处理（非 DLSS）且同时勾选时生效。</summary>
+    public bool ReverseSrIfOrder { get; set; }
+
     // ===================== 涡轮模式 =====================
     /// <summary>涡轮模式：帧序列按块切分，超分与补帧两条 GPU 流水经有界队列同时推进（CPU 侧负责准备块输入）。
     /// 数据吞吐很大，要求临时目录位于固态存储介质。</summary>

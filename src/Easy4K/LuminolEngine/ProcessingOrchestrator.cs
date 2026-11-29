@@ -128,6 +128,10 @@ public sealed class ProcessingOrchestrator
         public bool IfAtFrameLevel;
         /// <summary>本次是否需要合并后执行 DLSS（NGX VSR / NVOF FRUC）</summary>
         public bool DlssPending;
+        /// <summary>倒转流水线：先补帧后超分（仅超分与补帧都走帧级处理时生效）</summary>
+        public bool ReverseOrder;
+        /// <summary>超分阶段的输入目录：正常 = 拆分帧；倒转 = 补帧产物</summary>
+        public string SrInputDir = "";
     }
 
     /// <summary>本次是否抑制桌面 ERROR 报告（用户主动中止，如选择「更换其他模型」）。</summary>
@@ -176,11 +180,8 @@ public sealed class ProcessingOrchestrator
             // 内部优化（不属于对外阶段）：涡轮块级流水 + 帧去重（原阶段1.5）
             await RunTurboAndDedupAsync(st, ct);
 
-            // ============ 阶段3：超分 ============
-            if (!await SuperResStageAsync(st, ct)) return null;
-
-            // ============ 阶段4：补帧 ============
-            if (!await InterpolationStageAsync(st, ct)) return null;
+            // ============ 阶段3/4：超分与补帧（顺序可由「倒转流水线」切换） ============
+            if (!await RunFrameStagesAsync(st, ct)) return null;
         }
 
         // ============ 阶段5：AudioSR 分支 ============
@@ -216,6 +217,29 @@ public sealed class ProcessingOrchestrator
         // ============ 输出到最终路径 ============
         return FinalizeOutput(st);
     }
+
+    /// <summary>按配置顺序执行帧级超分与补帧：默认先超分后补帧；「倒转流水线」开启时先补帧后超分。</summary>
+    private async Task<bool> RunFrameStagesAsync(PipelineState st, CancellationToken ct)
+    {
+        if (st.ReverseOrder)
+        {
+            if (!await InterpolationStageAsync(st, ct)) return false;
+            if (!await SuperResStageAsync(st, ct)) return false;
+        }
+        else
+        {
+            if (!await SuperResStageAsync(st, ct)) return false;
+            if (!await InterpolationStageAsync(st, ct)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>合并阶段使用的最终帧目录：倒转流水线时超分在最后，用 SrFrames。</summary>
+    private static string FinalFrameDir(PipelineState st)
+        => st.ReverseOrder ? st.SrFrames
+            : st.IfAtFrameLevel ? st.IfFrames
+            : st.SrAtFrameLevel ? st.SrFrames
+            : st.InputFrames;
 
     /// <summary>准备运行状态：目录、总帧数、补帧目标、磁盘预估。返回 null 表示无法继续。</summary>
     private PipelineState? PreparePipeline(ProcessingContext ctx)
@@ -321,7 +345,14 @@ public sealed class ProcessingOrchestrator
         }
         catch { }
 
-        st.InputDirForIf = st.SrAtFrameLevel ? st.SrFrames : st.InputFrames;
+        // 倒转流水线：先补帧后超分。只在超分/补帧都走帧级且都勾选时生效；
+        // DLSS 是整段视频级处理，不参与倒转（含 DLSS 时忽略开关，按默认顺序）。
+        st.ReverseOrder = ctx.Settings.ReverseSrIfOrder && ctx.Options.SuperResolution && ctx.Options.Interpolation
+            && st.SrAtFrameLevel && st.IfAtFrameLevel;
+        if (ctx.Settings.ReverseSrIfOrder && !st.ReverseOrder)
+            _logger.Info("倒转流水线：本次超分/补帧含 DLSS 或未同时勾选，按默认顺序执行");
+        st.SrInputDir = st.ReverseOrder ? st.IfFrames : st.InputFrames;
+        st.InputDirForIf = st.ReverseOrder ? st.InputFrames : (st.SrAtFrameLevel ? st.SrFrames : st.InputFrames);
         return st;
     }
 
@@ -816,7 +847,11 @@ public sealed class ProcessingOrchestrator
         // ============ 块级涡轮流水（CPU 侧按块判决/准备 与 GPU 侧超分/补帧 同时进行） ============
         // 分段涡轮的子流水线里不再套块级涡轮：段已经并行，再嵌套一层只会互相抢资源
         var turboDedupKept = 0;
-        if (ctx.Settings.TurboMode && !st.Segmented)
+        if (ctx.Settings.TurboMode && !st.Segmented && st.ReverseOrder)
+        {
+            _logger.Info("[涡轮] 倒转流水线暂不支持块级涡轮，本次按逐阶段串行执行");
+        }
+        else if (ctx.Settings.TurboMode && !st.Segmented)
         {
             if (TurboSupported(ctx))
             {
@@ -840,7 +875,11 @@ public sealed class ProcessingOrchestrator
         // ============ 阶段1.5：帧去重（高级模式开关） ============
         // 剔除与上一帧重复的画面 → 超分/补帧只算保留帧；合并前按 map 回填，时长与帧率不变。
         st.DedupKept = turboDedupKept; // 0 = 未启用/未生效
-        if (ctx.Settings.DedupEnabled && st.DedupKept == 0)
+        if (ctx.Settings.DedupEnabled && st.ReverseOrder)
+        {
+            _logger.Warn("倒转流水线（先补帧后超分）暂不支持帧去重，本次已跳过帧去重");
+        }
+        else if (ctx.Settings.DedupEnabled && st.DedupKept == 0)
         {
             if (st.Segmented)
             {
@@ -858,8 +897,11 @@ public sealed class ProcessingOrchestrator
         var dedupKept = st.DedupKept;
         // 去重生效后：勾选补帧时超分仍处理全部源帧（去重只省补帧的算力），未勾选补帧时超分只算保留帧；
         // 补帧始终只算保留帧（= 回填前的数量）。
-        st.SrTarget = dedupKept > 0 && !st.IfAtFrameLevel ? dedupKept : totalFrames;
         st.IfTarget = dedupKept > 0 ? (long)dedupKept * ifMult : st.TargetFrames;
+        // 倒转流水线：超分在补帧之后，输入帧数就是补帧的产出帧数
+        st.SrTarget = st.ReverseOrder
+            ? st.IfTarget
+            : (dedupKept > 0 && !st.IfAtFrameLevel ? dedupKept : totalFrames);
     }
 
     // ===================== 涡轮分段（N 条完整流水线并行） =====================
@@ -924,8 +966,7 @@ public sealed class ProcessingOrchestrator
 
         // 清空上次的分段目录与汇总目录，避免残留帧混进本次结果
         var turboRoot = Path.Combine(main.TempRoot, "turbo").Replace('\\', '/');
-        var targetDir = ctx.Options.Interpolation ? main.IfFrames
-            : ctx.Options.SuperResolution ? main.SrFrames : main.InputFrames;
+        var targetDir = FinalFrameDir(main);
         foreach (var dir in new[] { turboRoot, targetDir })
         {
             try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
@@ -992,8 +1033,7 @@ public sealed class ProcessingOrchestrator
 
                     if (!await orch.SplitStageAsync(seg, ct)) { errors[index] = "拆帧失败"; return; }
                     await orch.RunTurboAndDedupAsync(seg, ct);
-                    if (!await orch.SuperResStageAsync(seg, ct)) { errors[index] = "超分失败"; return; }
-                    if (!await orch.InterpolationStageAsync(seg, ct)) { errors[index] = "补帧失败"; return; }
+                    if (!await orch.RunFrameStagesAsync(seg, ct)) { errors[index] = "超分/补帧失败"; return; }
 
                     outputs[index] = await orch.CollectSegmentFramesAsync(seg, ct);
                     if (outputs[index] is null) errors[index] = "帧回填失败";
@@ -1052,8 +1092,7 @@ public sealed class ProcessingOrchestrator
     /// <summary>把某一段流水线的成品帧收拢到一个目录：开了帧去重就先按索引表回填成完整序列。</summary>
     private async Task<string?> CollectSegmentFramesAsync(PipelineState seg, CancellationToken ct)
     {
-        var framesDir = seg.Ctx.Options.Interpolation ? seg.IfFrames
-            : seg.Ctx.Options.SuperResolution ? seg.SrFrames : seg.InputFrames;
+        var framesDir = FinalFrameDir(seg);
 
         if (seg.DedupKept <= 0) return framesDir;
 
@@ -1061,7 +1100,7 @@ public sealed class ProcessingOrchestrator
         var ratio = seg.Ctx.Options.Interpolation ? seg.IfRatio : 1.0;
         var block = seg.Ctx.Options.Interpolation ? seg.IfMult : 1;
         var selfDir = seg.Ctx.Options.Interpolation
-            ? (seg.Ctx.Options.SuperResolution ? seg.SrFrames : seg.InputFrames)
+            ? (seg.ReverseOrder ? seg.InputFrames : (seg.Ctx.Options.SuperResolution ? seg.SrFrames : seg.InputFrames))
             : null;
 
         var ok = await TryExpandDedupFramesAsync(seg.TempRoot, framesDir, expanded, ratio, block, ct, selfDir);
@@ -1160,13 +1199,13 @@ public sealed class ProcessingOrchestrator
             await CleanPartialOutputAsync(st.SrFrames, ProcessStage.SuperRes, "超分中", ct);
         }
 
-        _logger.Info($"读取拆分帧: {CountFrames(st.InputFrames)} 帧（{st.InputFrames}）");
+        _logger.Info($"读取{(st.ReverseOrder ? "补帧" : "拆分")}帧: {CountFrames(st.SrInputDir)} 帧（{st.SrInputDir}）");
         _logger.Info($"读取超分模型: {ctx.SrModel}（倍率 ×{ctx.SrScale}）");
         _logger.Info($"FSR 3.1 超分开始: {ctx.SrModel} ×{ctx.SrScale}（DX12，任意显卡）");
-        var args = $"--input \"{st.InputFrames}\" --output \"{st.SrFrames}\" --scale {ctx.SrScale}";
+        var args = $"--input \"{st.SrInputDir}\" --output \"{st.SrFrames}\" --scale {ctx.SrScale}";
         _logger.Command($"{Path.GetFileName(exe)} {args}");
         var exit = await RunStageWithDirectoryPolling(ProcessStage.SuperRes, "超分中",
-            st.TotalFrames, exe, args, st.SrFrames, ct);
+            st.ReverseOrder ? st.IfTarget : st.TotalFrames, exe, args, st.SrFrames, ct);
         if (exit != 0)
         {
             ct.ThrowIfCancellationRequested();
@@ -1272,9 +1311,10 @@ public sealed class ProcessingOrchestrator
     private async Task<bool> SuperResStageAsync(PipelineState st, CancellationToken ct)
     {
         var ctx = st.Ctx;
-        var inputFrames = st.InputFrames;
+        var inputFrames = st.ReverseOrder ? st.IfFrames : st.InputFrames;
         var srFrames = st.SrFrames;
-        var totalFrames = st.TotalFrames;
+        // 倒转流水线时超分输入是补帧产物，进度总量按补帧目标帧数算
+        var totalFrames = st.ReverseOrder ? st.IfTarget : st.TotalFrames;
         var cpu = st.Cpu;
         var srTarget = st.SrTarget;
 
@@ -1434,13 +1474,15 @@ public sealed class ProcessingOrchestrator
             await CleanPartialOutputAsync(ifFrames, ProcessStage.Interpolating, "补帧中", ct);
         }
 
-        // 读取超分帧
-        _logger.Info($"读取超分帧: {CountFrames(inputFrames)} 帧");
+        // 读取补帧输入帧（正常=超分产物；倒转流水线=拆分帧）
+        _logger.Info($"读取{(st.ReverseOrder ? "拆分" : "超分")}帧: {CountFrames(st.ReverseOrder ? inputFrames : srFrames)} 帧");
 
-        // 去重生效（勾选补帧）时：超分产物是全部源帧，补帧只能喂"保留帧"子集
+        // 去重生效（勾选补帧）时：超分产物是全部源帧，补帧只能喂"保留帧"子集。
+        // 倒转流水线时补帧在超分之前，输入直接取拆分帧。
         if (dedupKept > 0)
         {
-            var srcForIf = ctx.Options.SuperResolution ? srFrames : inputFrames;
+            var srcForIf = st.ReverseOrder ? inputFrames
+                : (ctx.Options.SuperResolution ? srFrames : inputFrames);
             var keptDir = await EnsureKeptSubsetAsync(tempRoot, srcForIf,
                 Path.Combine(tempRoot, "if_input_kept"), ct);
             if (keptDir is null)
@@ -1640,7 +1682,7 @@ public sealed class ProcessingOrchestrator
         // ============ 阶段6.1：合并视频 ============
         if (ctx.Options.MergeVideo)
         {
-            var framesForMerge = st.IfAtFrameLevel ? ifFrames : (st.SrAtFrameLevel ? srFrames : inputFrames);
+            var framesForMerge = FinalFrameDir(st);
 
             // 帧去重回填：把保留帧按索引表展开成与原始帧数一致的完整序列，时长/帧率/音频保持不变。
             // 回填失败绝不静默继续：那样 FFmpeg 会拿"去重后的少帧序列"去合并，成品直接变短。
