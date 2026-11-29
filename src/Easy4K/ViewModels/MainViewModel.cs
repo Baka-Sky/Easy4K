@@ -1046,6 +1046,10 @@ public partial class MainViewModel : ObservableObject
     public string IfDecodeText => IfUsesExternalEngine ? "0" : IfDecodeThreads.ToString();
     public string IfEncodeText => IfUsesExternalEngine ? "0" : IfEncodeThreads.ToString();
 
+    /// <summary>不支持线程参数时整行变灰，让「已禁用」更明显</summary>
+    public double SrThreadsOpacity => SrUsesExternalEngine ? 0.4 : 1.0;
+    public double IfThreadsOpacity => IfUsesExternalEngine ? 0.4 : 1.0;
+
     private bool _threadAutoLink;
 
     partial void OnSrEncodeThreadsChanged(int value)
@@ -2452,6 +2456,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IfThreadsEnabled));
         OnPropertyChanged(nameof(IfDecodeText));
         OnPropertyChanged(nameof(IfEncodeText));
+        OnPropertyChanged(nameof(IfThreadsOpacity));
         OnPropertyChanged(nameof(TargetFpsActive));
         OnPropertyChanged(nameof(TargetFpsEnabled));
         OnPropertyChanged(nameof(TargetFpsRowVis));
@@ -2508,6 +2513,7 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SrThreadsEnabled));
         OnPropertyChanged(nameof(SrDecodeText));
         OnPropertyChanged(nameof(SrEncodeText));
+        OnPropertyChanged(nameof(SrThreadsOpacity));
 
         // 单倍率模型的权重自带倍率（Real-ESRGAN / waifu2x / RealSR / SRMD 都是"一个模型对应一个倍率"）：
         // 模型变了就把倍率同步过去。否则从 ×3/×4 切到 waifu2x（只有 ×2）时，倍率框和「输出分辨率」
