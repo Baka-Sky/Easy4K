@@ -144,17 +144,6 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 倒转超分/补帧流水线：默认先超分后补帧，开启后先补帧后超分 -->
-                <Border Style="{StaticResource CardBorder}">
-                    <StackPanel Spacing="6">
-                        <TextBlock Text="倒转超分补帧流水线" Style="{StaticResource SectionTitle}"/>
-                        <ToggleSwitch x:Name="ReverseOrderSwitch" OnContent="已开启" OffContent="已关闭"
-                                      IsOn="{x:Bind Vm.ReverseSrIfOrder, Mode=TwoWay}" FontSize="12"/>
-                        <TextBlock TextWrapping="Wrap" FontSize="11" Opacity="0.6"
-                                   Text="默认先超分再补帧（超分在原分辨率上跑、补帧在放大后的帧上跑）。开启后改为先补帧再超分：补帧在原分辨率跑，超分在补帧产物上跑。仅在同时勾选超分与补帧时生效；含 DLSS 时自动按默认顺序，块级涡轮会退回逐阶段串行。"/>
-                    </StackPanel>
-                </Border>
-
                 <!-- 涡轮模式：把 CPU 侧（拆帧/去重判决/回填）与 GPU 侧（超分/补帧）按块同时开工，音频链路再独立并行 -->
                 <Border Style="{StaticResource CardBorder}"
                         Opacity="{x:Bind Vm.TurboPanelOpacity, Mode=OneWay}"
@@ -238,7 +227,16 @@
                 <Border Style="{StaticResource CardBorder}" BorderBrush="Orange" Background="{ThemeResource WarnBgBrush}">
                     <StackPanel Spacing="2">
                         <TextBlock Text="高级性能选项" Style="{StaticResource SectionTitle}"/>
-                        <TextBlock Text="解析线程（解码 / 推理+编码）" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}" Margin="0,2,0,0"/>
+
+                        <!-- 倒转超分/补帧流水线：默认先超分后补帧，开启后先补帧后超分 -->
+                        <TextBlock Text="倒转超分补帧流水线（先补帧后超分）" FontSize="12"
+                                   FontFamily="{StaticResource AppFontMediumFamily}" Margin="0,2,0,0"/>
+                        <ToggleSwitch x:Name="ReverseOrderSwitch" OnContent="已开启" OffContent="已关闭"
+                                      IsOn="{x:Bind Vm.ReverseSrIfOrder, Mode=TwoWay}" FontSize="12"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="11" Opacity="0.6"
+                                   Text="默认先超分再补帧（超分在原分辨率上跑、补帧在放大后的帧上跑）。开启后改为先补帧再超分：补帧在原分辨率跑，超分在补帧产物上跑。仅在同时勾选超分与补帧时生效；含 DLSS 时自动按默认顺序，块级涡轮会退回逐阶段串行。"/>
+
+                        <TextBlock Text="解析线程（解码 / 推理+编码）" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}" Margin="0,6,0,0"/>
                         <Grid ColumnSpacing="10" Opacity="{x:Bind Vm.SrThreadsOpacity, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
