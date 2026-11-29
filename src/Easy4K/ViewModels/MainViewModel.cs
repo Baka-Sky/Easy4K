@@ -221,6 +221,12 @@ public partial class MainViewModel : ObservableObject
         _turboMode = _app.TurboMode;
         _turboBlockFrames = Math.Clamp(_app.TurboBlockFrames, 32, 4000);
         _turboSegments = Math.Clamp(_app.TurboSegments, 1, 5);
+        // DLSS 是合并后的整段视频级处理，涡轮无法并行：配置里残留的组合启动即关闭
+        if (_turboMode && (SrCatalog.IsDlss(_srModel) || VfiCatalog.IsDlssModel(_ifModel)))
+        {
+            _turboMode = false;
+            _app.TurboMode = false;
+        }
         // 涡轮模式下线程固定 1:1:1（记住用户原本的四段线程数，关闭涡轮时恢复）
         _srDecBeforeTurbo = _srDecodeThreads;
         _srEncBeforeTurbo = _srEncodeThreads;
@@ -350,11 +356,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>开启 TensorRT 时超分设置面板整体变灰（配合 SrEnabledByTensorRt 禁用交互）</summary>
     public double SrPanelOpacity => UseTensorRt ? 0.45 : 1.0;
 
-    /// <summary>开启 TensorRT 时关闭并禁用涡轮模式</summary>
-    public bool TurboEnabledByTensorRt => !UseTensorRt;
+    /// <summary>当前超分或补帧是否选了 DLSS（DLSS 是合并后的整段视频级处理，无法按帧并行涡轮）</summary>
+    public bool DlssSelected => SrCatalog.IsDlss(SrModel) || VfiCatalog.IsDlssModel(IfModel);
 
-    /// <summary>开启 TensorRT 时涡轮模式卡片整体变灰（配合 TurboEnabledByTensorRt 禁用交互）</summary>
-    public double TurboPanelOpacity => UseTensorRt ? 0.45 : 1.0;
+    /// <summary>涡轮模式是否可用：开启 TensorRT 或选了 DLSS 时关闭并禁用</summary>
+    public bool TurboEnabled => !UseTensorRt && !DlssSelected;
+
+    /// <summary>涡轮卡片整体变灰（不可用时变灰并禁用交互）</summary>
+    public double TurboPanelOpacity => TurboEnabled ? 1.0 : 0.45;
 
     /// <summary>当前算法的整体说明（面板右下角兜底文案）</summary>
     public string SrFamilyScene => SrCatalog.At(SrEngineIndex)?.Scene ?? "";
@@ -908,7 +917,7 @@ public partial class MainViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(SrEnabledByTensorRt));
         OnPropertyChanged(nameof(SrPanelOpacity));
-        OnPropertyChanged(nameof(TurboEnabledByTensorRt));
+        OnPropertyChanged(nameof(TurboEnabled));
         OnPropertyChanged(nameof(TurboPanelOpacity));
         OnPropertyChanged(nameof(IfEngines));
         RefreshSrModels();
@@ -2418,6 +2427,11 @@ public partial class MainViewModel : ObservableObject
         // FSR 3.1 会限制倍率档位并禁用目标帧率：相关派生属性一起刷新
         OnPropertyChanged(nameof(IsFsrIfModel));
         OnPropertyChanged(nameof(IfMultiplierOptions));
+        // 选了 DLSS（整段视频级处理）→ 涡轮无法并行：自动关闭并禁用
+        if (DlssSelected && TurboMode) TurboMode = false;
+        OnPropertyChanged(nameof(DlssSelected));
+        OnPropertyChanged(nameof(TurboEnabled));
+        OnPropertyChanged(nameof(TurboPanelOpacity));
         OnPropertyChanged(nameof(TargetFpsActive));
         OnPropertyChanged(nameof(TargetFpsEnabled));
         OnPropertyChanged(nameof(TargetFpsRowVis));
@@ -2463,6 +2477,12 @@ public partial class MainViewModel : ObservableObject
         // 开启 TensorRT 后会把模型清空等用户重选，别把空值覆盖掉配置里的默认模型
         if (!string.IsNullOrEmpty(value)) _app.DefaultSrModel = value;
         _settings.Save(_app, _pathConfig);
+
+        // 选了 DLSS（整段视频级处理）→ 涡轮无法并行：自动关闭并禁用
+        if (DlssSelected && TurboMode) TurboMode = false;
+        OnPropertyChanged(nameof(DlssSelected));
+        OnPropertyChanged(nameof(TurboEnabled));
+        OnPropertyChanged(nameof(TurboPanelOpacity));
 
         // 单倍率模型的权重自带倍率（Real-ESRGAN / waifu2x / RealSR / SRMD 都是"一个模型对应一个倍率"）：
         // 模型变了就把倍率同步过去。否则从 ×3/×4 切到 waifu2x（只有 ×2）时，倍率框和「输出分辨率」

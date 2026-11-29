@@ -147,7 +147,7 @@
                 <!-- 涡轮模式：把 CPU 侧（拆帧/去重判决/回填）与 GPU 侧（超分/补帧）按块同时开工，音频链路再独立并行 -->
                 <Border Style="{StaticResource CardBorder}"
                         Opacity="{x:Bind Vm.TurboPanelOpacity, Mode=OneWay}"
-                        IsHitTestVisible="{x:Bind Vm.TurboEnabledByTensorRt, Mode=OneWay}">
+                        IsHitTestVisible="{x:Bind Vm.TurboEnabled, Mode=OneWay}">
                     <StackPanel Spacing="6">
                         <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
@@ -165,7 +165,7 @@
                         </Grid>
 
                         <ToggleSwitch x:Name="TurboSwitch" OnContent="已开启" OffContent="已关闭"
-                                      IsOn="{x:Bind Vm.TurboMode, Mode=TwoWay}" IsEnabled="{x:Bind Vm.TurboEnabledByTensorRt, Mode=OneWay}" Toggled="OnTurboToggled" FontSize="12"/>
+                                      IsOn="{x:Bind Vm.TurboMode, Mode=TwoWay}" IsEnabled="{x:Bind Vm.TurboEnabled, Mode=OneWay}" Toggled="OnTurboToggled" FontSize="12"/>
 
                         <TextBlock TextWrapping="Wrap" FontSize="11" Opacity="0.6"
                                    Text="把视频按帧号切成若干段，每段各自跑一条完整流水线并行处理，全部完成后按顺序汇总帧再统一合并。由于数据吞吐巨大，本功能要求临时目录必须为固态存储介质。"/>
