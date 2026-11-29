@@ -599,6 +599,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TurboBlockVis))]
     [NotifyPropertyChangedFor(nameof(ThreadsEditable))]
+    [NotifyPropertyChangedFor(nameof(SrThreadsEnabled))]
+    [NotifyPropertyChangedFor(nameof(IfThreadsEnabled))]
     [NotifyPropertyChangedFor(nameof(ThreadHintText))]
     [NotifyPropertyChangedFor(nameof(TurboSegmentsVis))]
     private bool _turboMode;
@@ -1026,10 +1028,23 @@ public partial class MainViewModel : ObservableObject
     public double IfDecodeThreadsSlide { get => IfDecodeThreads; set => IfDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
     public double IfEncodeThreadsSlide { get => IfEncodeThreads; set => IfEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
 
-    public string SrDecodeText => SrDecodeThreads.ToString();
-    public string SrEncodeText => SrEncodeThreads.ToString();
-    public string IfDecodeText => IfDecodeThreads.ToString();
-    public string IfEncodeText => IfEncodeThreads.ToString();
+    /// <summary>当前超分模型是否走外部工具（FSR / DLSS），这类模型不用 NCNN 的 -j 线程参数</summary>
+    public bool SrUsesExternalEngine => SrCatalog.IsFsr(SrModel) || SrCatalog.IsDlss(SrModel);
+
+    /// <summary>当前补帧模型是否走外部工具（FSR / DLSS），不用 NCNN / PyTorch 的线程参数</summary>
+    public bool IfUsesExternalEngine => VfiCatalog.IsFsrModel(IfModel) || VfiCatalog.IsDlssModel(IfModel);
+
+    /// <summary>超分线程滑块是否可用：涡轮锁定时不可用；FSR / DLSS 不支持线程参数时整组禁用</summary>
+    public bool SrThreadsEnabled => ThreadsEditable && !SrUsesExternalEngine;
+
+    /// <summary>补帧线程滑块是否可用：涡轮锁定时不可用；FSR / DLSS 不支持线程参数时整组禁用</summary>
+    public bool IfThreadsEnabled => ThreadsEditable && !IfUsesExternalEngine;
+
+    /// <summary>线程数值显示：模型不支持线程参数时显示 0（滑块同时禁用）</summary>
+    public string SrDecodeText => SrUsesExternalEngine ? "0" : SrDecodeThreads.ToString();
+    public string SrEncodeText => SrUsesExternalEngine ? "0" : SrEncodeThreads.ToString();
+    public string IfDecodeText => IfUsesExternalEngine ? "0" : IfDecodeThreads.ToString();
+    public string IfEncodeText => IfUsesExternalEngine ? "0" : IfEncodeThreads.ToString();
 
     private bool _threadAutoLink;
 
@@ -2432,6 +2447,11 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(DlssSelected));
         OnPropertyChanged(nameof(TurboEnabled));
         OnPropertyChanged(nameof(TurboPanelOpacity));
+        // FSR / DLSS 走外部工具，不用线程参数：数值显示 0 并禁用滑块
+        OnPropertyChanged(nameof(IfUsesExternalEngine));
+        OnPropertyChanged(nameof(IfThreadsEnabled));
+        OnPropertyChanged(nameof(IfDecodeText));
+        OnPropertyChanged(nameof(IfEncodeText));
         OnPropertyChanged(nameof(TargetFpsActive));
         OnPropertyChanged(nameof(TargetFpsEnabled));
         OnPropertyChanged(nameof(TargetFpsRowVis));
@@ -2483,6 +2503,11 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(DlssSelected));
         OnPropertyChanged(nameof(TurboEnabled));
         OnPropertyChanged(nameof(TurboPanelOpacity));
+        // FSR / DLSS 走外部工具，不用 NCNN 线程参数：数值显示 0 并禁用滑块
+        OnPropertyChanged(nameof(SrUsesExternalEngine));
+        OnPropertyChanged(nameof(SrThreadsEnabled));
+        OnPropertyChanged(nameof(SrDecodeText));
+        OnPropertyChanged(nameof(SrEncodeText));
 
         // 单倍率模型的权重自带倍率（Real-ESRGAN / waifu2x / RealSR / SRMD 都是"一个模型对应一个倍率"）：
         // 模型变了就把倍率同步过去。否则从 ×3/×4 切到 waifu2x（只有 ×2）时，倍率框和「输出分辨率」
