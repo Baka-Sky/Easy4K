@@ -85,10 +85,16 @@ public sealed partial class MainPage : Page
         Loaded += (_, _) =>
         {
             Vm.PropertyChanged += OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged += OnDeveloperModeChanged;
+            Vm.RefreshEncodingMode();
             // 回到主页时重读孤儿队列：任务可能已被后台守护进程取走执行，或被执行进程移除
             Vm.ReloadOrphanTasks();
         };
-        Unloaded += (_, _) => Vm.PropertyChanged -= OnVmPropertyChanged;
+        Unloaded += (_, _) =>
+        {
+            Vm.PropertyChanged -= OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged -= OnDeveloperModeChanged;
+        };
         // 初始填充「种类」与「模型」下拉框。
         // 「种类」必须对齐到配置里保存的补帧模型所属的族，否则选了 PyTorch 轨（RIFE / DRBA / GMFSS /
         // GIMM-VFI）重启后会掉回 NCNN 族，而回落的选中值还会把 DefaultIfModel 静默覆盖掉。
@@ -98,8 +104,7 @@ public sealed partial class MainPage : Page
         // 显卡拦截的兜底：配置里存的是 PyTorch 轨模型（依赖 CUDA / cupy，只有 N 卡能跑）但本机不可用
         // （A 卡 / 核显 / 没装 python-torch），启动时直接退回 NCNN-RIFE，否则还原出来的选择一跑就崩。
         // 下拉框的事件此时被抑制，走不到 OnIfEngineSelectionChanged 里的那层拦截，所以这里单独判一次。
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable
-            && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable)
             ifFamily = 0;
         // DLSS 补帧需要 NVIDIA RTX + NVEncC：配置里残留 DLSS 族时退回 NCNN
         if (EnforceGpuGating && VfiCatalog.IsDlssFamily(ifFamily) && !Vm.DlssAvailable)
@@ -147,7 +152,7 @@ public sealed partial class MainPage : Page
 
     /// <summary>是否启用显卡拦截：非 NVIDIA 显卡选 PyTorch 轨（RIFE / DRBA / GMFSS / GIMM-VFI）
     /// 的种类或模型时弹窗提示并回退到 NCNN-RIFE。这些族依赖 CUDA / cupy，A 卡与核显跑不了。</summary>
-    private const bool EnforceGpuGating = true;
+    private static bool EnforceGpuGating => !App.IsDeveloperOrTestMode;
 
     /// <summary>切换补帧种类（模型族）：PyTorch 那几个族依赖 CUDA/cupy，非 N 卡弹窗并退回 NCNN-RIFE。</summary>
     private async void OnIfEngineSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -159,8 +164,7 @@ public sealed partial class MainPage : Page
         var familyIdx = IfFamilyFromVisibleIndex(idx);
         if (familyIdx < 0) return;
         // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable
-            && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable)
         {
             await WarnTorchEngineNeedsNvidiaAsync();
             return;
@@ -286,6 +290,24 @@ public sealed partial class MainPage : Page
             RebuildEngineCombos();
     }
 
+    /// <summary>开发版/测试模式切换：刷新调试相关显示，并重建下拉框让 DLSS 立即出现或隐藏。</summary>
+    private void OnDeveloperModeChanged()
+    {
+        Vm.RefreshEncodingMode();
+        if (!App.IsDeveloperOrTestMode)
+        {
+            // 关闭测试模式：DLSS 这类发行版不提供的能力立即清除，避免残留选择继续走 DLSS 流程
+            if (SrCatalog.IsDlss(Vm.SrModel) || Vm.SrEngineIndex >= SrCatalog.Families.Count)
+                Vm.SwitchSrEngine(0);
+            if (VfiCatalog.IsDlssModel(Vm.IfModel) || Vm.IfEngineIndex >= VfiCatalog.Families.Count)
+            {
+                Vm.IfEngineIndex = 0;
+                Vm.IfModel = "";
+            }
+        }
+        RebuildEngineCombos();
+    }
+
     /// <summary>按当前 TensorRT 状态重建「种类/算法」下拉框，并同步模型列表。</summary>
     private void RebuildEngineCombos()
     {
@@ -393,8 +415,7 @@ public sealed partial class MainPage : Page
         var m = IfModelCombo.SelectedItem is string s ? s : "";
         // 兜底：PyTorch 轨版本（RIFE / DRBA / GMFSS / GIMM-VFI）依赖 CUDA/cupy，只有 NVIDIA 能跑。
         // 正常情况下「种类」那一级已经拦过，这里是防止别处直接改选中值绕过。
-        if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable
-            && !LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting)
+        if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable)
         {
             _ = WarnTorchModelNeedsNvidiaAsync(m);
             return;

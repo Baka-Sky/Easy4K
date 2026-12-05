@@ -21,6 +21,12 @@ public sealed class GpuInfo
          Name.Contains("Radeon", StringComparison.OrdinalIgnoreCase) ||
          Name.Contains("ATI ", StringComparison.OrdinalIgnoreCase));
 
+    public bool IsIntel => !IsNvidia && !IsAmd &&
+        (Name.Contains("Intel", StringComparison.OrdinalIgnoreCase) ||
+         Name.Contains("Arc", StringComparison.OrdinalIgnoreCase) ||
+         Name.Contains("UHD Graphics", StringComparison.OrdinalIgnoreCase) ||
+         Name.Contains("Iris", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>显存文本（VramMB 单位是 MB，按 GB 展示：6144MB → "6 GB"）</summary>
     public string VramText => VramMB > 0 ? $"{VramMB / 1024.0:0.#} GB" : "未知";
 

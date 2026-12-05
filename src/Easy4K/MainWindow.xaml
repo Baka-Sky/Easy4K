@@ -48,15 +48,19 @@
              让系统的最小化/最大化/关闭按钮与标题栏同高，避免按钮偏上、悬停区域错位）。
              注意：必须放在 ZoomBox 之外，否则「最大化界面缩放」会把它一起放大。 -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Height="48" Padding="16,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <!-- 用 256px PNG 而不是 .ico：Image 控件按 .ico 渲染时会挑到小尺寸帧再放大，24px 下就是马赛克 -->
                 <Image x:Name="TitleBarIcon" Source="Assets/TitleBarIcon.png" Width="24" Height="24"/>
                 <TextBlock x:Name="TitleTextBlock" Text="Easy4K" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <!-- 仅 Debug：指针下的控件名，与标题同一行、同一垂直中线 -->
-                <TextBlock x:Name="DebugHoverText" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center"
-                           Foreground="{ThemeResource SystemFillColorCautionBrush}"
-                           IsHitTestVisible="False" Visibility="Collapsed"/>
             </StackPanel>
+            <TextBlock x:Name="DebugHoverText" Grid.Column="1" FontSize="13" Margin="12,0,144,0"
+                       HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                       Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                       IsHitTestVisible="False" Visibility="Collapsed"/>
         </Grid>
 
         <Viewbox x:Name="ZoomBox" Grid.Row="1" Stretch="Uniform">
@@ -88,6 +92,8 @@
                 <NavigationViewItem x:Name="GuideNavItem" Content="引导" Tag="guide" Visibility="Collapsed"/>
                 <!-- 使用引导：仅开发版显示（发布版隐藏） -->
                 <NavigationViewItem x:Name="TourNavItem" Content="使用引导" Tag="tour" Visibility="Collapsed"/>
+                <!-- 关闭测试模式：仅在已开启测试模式的发行版出现（开发版默认全功能，不显示） -->
+                <NavigationViewItem x:Name="ExitTestModeNavItem" Content="关闭测试模式" Tag="exittest" Visibility="Collapsed"/>
             </NavigationView.MenuItems>
 
             <Grid>
@@ -154,7 +160,7 @@
                     </Grid>
                 </Border>
 
-                <!-- 仅 Debug：开发信息（左下角常驻，无底色、不参与命中测试、不挡操作）。
+                <!-- 开发及测试模式：调试信息（左下角常驻，无底色、不参与命中测试、不挡操作）。
                      放在通知条之后，保证调试叠层始终在最上层。 -->
                 <TextBlock x:Name="DebugInfoText" Grid.Row="2" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                            Margin="12,0,0,10" FontSize="13" IsHitTestVisible="False" Visibility="Collapsed"

@@ -29,6 +29,7 @@ public sealed class ProcessingContext
     /// 空串 = 走 ncnn 轨（rife-ncnn-vulkan），非空 = 走 PyTorch 轨（仅 NVIDIA）。</summary>
     public string IfDriverKey { get; set; } = "";
     public int IfMultiplier { get; set; } = 2;
+    public string PreferredHardwareEncoder { get; set; } = "";
     public int HdrSaturation { get; set; } = 200;
     public int HdrContrast { get; set; } = 200;
     /// <summary>AI HDR 重建的亮度强度（50~150，100 = 模型原始映射）</summary>
@@ -1004,6 +1005,8 @@ public sealed class ProcessingOrchestrator
                         IfMultiplier = ctx.IfMultiplier,
                         HdrSaturation = ctx.HdrSaturation,
                         HdrContrast = ctx.HdrContrast,
+                        HdrAiStrength = ctx.HdrAiStrength,
+                        PreferredHardwareEncoder = ctx.PreferredHardwareEncoder,
                         Gpu = ctx.Gpu,
                         Settings = ctx.Settings,
                         Tools = ctx.Tools,
@@ -1722,7 +1725,7 @@ public sealed class ProcessingOrchestrator
             void ResolveEncoder()
             {
                 wantHwEnc = ctx.Settings.UseGpuAcceleration && !ctx.Settings.UseCpuProcessing && TierAllowsGpu(tier);
-                hwEnc = wantHwEnc ? DetectHardwareEncoder(TierExe(ctx, tier), ctx.Gpu) : null;
+                hwEnc = wantHwEnc ? DetectHardwareEncoder(TierExe(ctx, tier), ctx.Gpu, ctx.PreferredHardwareEncoder) : null;
                 hwArgs = hwEnc is null ? null : HwEncodeArgs(hwEnc, ctx.Settings.HwQualityMode, ctx.Settings.HwQuality);
             }
             ResolveEncoder();
@@ -4437,16 +4440,12 @@ public sealed class ProcessingOrchestrator
             + $"source={src}->48000Hz; output=pcm_s24le 48kHz stereo]";
     }
 
-    private static string? _detectedHwEncoder;
-
-    /// <summary>探测 FFmpeg 可用的 GPU 硬件编码器（NVENC → AMF → QSV，覆盖 NVIDIA/AMD/Intel），返回编码器名。
-    /// 编码器由显卡自动决定（N 卡 NVENC / A 卡 AMF / Intel QSV），界面不再提供手动选择。
-    /// 探测结果静态缓存，仅首次运行 ffmpeg -encoders 查询一次；探测不到返回 null（调用方回退 CPU）。
-    /// 注意：编码器"编译进 FFmpeg"不代表硬件可用，实际失败时上层会自动回退 CPU 重试。</summary>
-    private static string? DetectHardwareEncoder(string ffmpegExe, GpuInfo gpu)
+    /// <summary>按本次选择及当前 FFmpeg 档位探测；编译支持不代表硬件可用，实际编码失败仍走原有降档。</summary>
+    private static string? DetectHardwareEncoder(string ffmpegExe, GpuInfo gpu, string preferred)
     {
-        if (_detectedHwEncoder is not null)
-            return string.IsNullOrEmpty(_detectedHwEncoder) ? null : _detectedHwEncoder;
+        var name = HwEncoderCandidates.Contains(preferred) ? preferred
+            : gpu.IsNvidia ? "hevc_nvenc" : gpu.IsAmd ? "hevc_amf" : gpu.IsIntel ? "hevc_qsv" : null;
+        if (name is null) return null;
         try
         {
             using var p = new System.Diagnostics.Process
@@ -4464,19 +4463,9 @@ public sealed class ProcessingOrchestrator
             p.Start();
             var text = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
             p.WaitForExit(5000);
-            foreach (var name in HwEncoderCandidates)
-            {
-                // 非 NVIDIA 显卡直接跳过 NVENC（否则每次合并都会白尝试失败再回退）
-                if (!gpu.IsNvidia && name.StartsWith("hevc_nvenc", StringComparison.OrdinalIgnoreCase)) continue;
-                if (text.Contains(name, StringComparison.OrdinalIgnoreCase))
-                {
-                    _detectedHwEncoder = name;
-                    return name;
-                }
-            }
+            if (text.Contains(name, StringComparison.OrdinalIgnoreCase)) return name;
         }
         catch { }
-        _detectedHwEncoder = "";
         return null;
     }
 

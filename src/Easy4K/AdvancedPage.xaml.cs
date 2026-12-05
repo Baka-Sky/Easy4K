@@ -68,9 +68,15 @@ public sealed partial class AdvancedPage : Page
         Loaded += (_, _) =>
         {
             Vm.PropertyChanged += OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged += Vm.RefreshEncodingMode;
+            Vm.RefreshEncodingMode();
             UpdateCpuDependentCheckBoxes();
         };
-        Unloaded += (_, _) => Vm.PropertyChanged -= OnVmPropertyChanged;
+        Unloaded += (_, _) =>
+        {
+            Vm.PropertyChanged -= OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged -= Vm.RefreshEncodingMode;
+        };
     }
 
     /// <summary>选择 HTML 报告保存目录（与主页的临时目录选择同一套选择器）。</summary>
@@ -498,6 +504,7 @@ public sealed partial class AdvancedPage : Page
         SafeFrameRateCb.IsEnabled = enabled;
         LowerQualityCb.IsEnabled = enabled;
         GpuAccelerationCb.IsEnabled = enabled;
+        HardwareBackends.IsEnabled = enabled && Vm.UseGpuAcceleration;
         // TensorRT 只作用于 PyTorch 轨补帧：CPU 模式下禁用；非 N 卡仍可勾选以便查看 UI，
         // 但启动时会自动清除（见 App 启动时的显卡检查），避免自检卡死
         TensorRtCb.IsEnabled = enabled;
@@ -527,6 +534,8 @@ public sealed partial class AdvancedPage : Page
             else UpdateAudioSrHint();
             return;
         }
+        if (e.PropertyName == nameof(Vm.UseGpuAcceleration))
+            HardwareBackends.IsEnabled = !Vm.UseCpuProcessing && Vm.UseGpuAcceleration;
         if (e.PropertyName != nameof(Vm.UseCpuProcessing)) return;
 
         UpdateCpuDependentCheckBoxes();

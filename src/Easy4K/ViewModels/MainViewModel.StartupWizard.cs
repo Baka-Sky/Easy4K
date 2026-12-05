@@ -183,8 +183,10 @@ public partial class MainViewModel
                     IfModel = IfModel,
                     IfDriverKey = VfiCatalog.DriverKey(IfModel),
                     IfMultiplier = IfMultiplier,
+                    PreferredHardwareEncoder = EffectiveHardwareEncoder,
                     HdrSaturation = Math.Clamp(HdrSaturation, 0, 200),
                     HdrContrast = Math.Clamp(HdrContrast, 0, 200),
+                    HdrAiStrength = Math.Clamp(HdrAiStrength, 50, 150),
                     Gpu = _env.Gpu,
                     Settings = _app,
                     Tools = Tools

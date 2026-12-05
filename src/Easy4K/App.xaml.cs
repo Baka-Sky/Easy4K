@@ -11,6 +11,50 @@ namespace Easy4K;
 public partial class App : Application
 {
     private Window? _window;
+    private static AppSettings? _settings;
+    private static SettingsService _settingsService = null!;
+    private static ToolPathConfig _toolPathConfig = null!;
+
+#if DEBUG
+    internal static bool IsDeveloperBuild => true;
+#else
+    internal static bool IsDeveloperBuild => false;
+#endif
+    public static bool IsDeveloperOrTestMode => IsDeveloperBuild || _settings?.TestModeEnabled == true;
+    public static event Action? DeveloperOrTestModeChanged;
+
+    internal static bool TryEnableTestMode()
+    {
+        if (IsDeveloperOrTestMode) return true;
+        if (_settings is null) return false;
+
+        _settings.TestModeEnabled = true;
+        if (!_settingsService.TrySave(_settings, _toolPathConfig))
+        {
+            _settings.TestModeEnabled = false;
+            return false;
+        }
+
+        Services.Logger.Info("已启用测试模式");
+        DeveloperOrTestModeChanged?.Invoke();
+        return true;
+    }
+
+    internal static bool TryDisableTestMode()
+    {
+        if (IsDeveloperBuild || _settings?.TestModeEnabled != true) return false;
+
+        _settings.TestModeEnabled = false;
+        if (!_settingsService.TrySave(_settings, _toolPathConfig))
+        {
+            _settings.TestModeEnabled = true;
+            return false;
+        }
+
+        Services.Logger.Info("已关闭测试模式");
+        DeveloperOrTestModeChanged?.Invoke();
+        return true;
+    }
 
     /// <summary>调试开关（--hold-splash）：自检完成后停留在启动画面，不进入主界面，方便查看启动图效果。</summary>
     private static bool HoldSplashForTesting;
@@ -94,6 +138,9 @@ public partial class App : Application
             app = orphanTask.Settings;
             settingsSvc.SuppressWrites = true;
         }
+        _settings = app;
+        _settingsService = settingsSvc;
+        _toolPathConfig = toolCfg;
         // 多语言入口暂时隐藏：固定简体中文（词表 Loc/strings.json 与 Loc 服务都保留，
         // 需要恢复"按配置切换语言"时把下面一行换回 Loc.Set(app.Language, notify: false) 即可）
         Loc.Set("zh-CN", notify: false);

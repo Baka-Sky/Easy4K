@@ -79,18 +79,22 @@ public sealed class SettingsService
     }
 
     public void Save(AppSettings settings, ToolPathConfig paths)
+        => TrySave(settings, paths);
+
+    internal bool TrySave(AppSettings settings, ToolPathConfig paths)
     {
-        if (SuppressWrites) return; // 孤儿执行进程：只按快照跑，不回写用户配置
+        if (SuppressWrites) return false; // 孤儿执行进程：只按快照跑，不回写用户配置
         try
         {
             var obj = new { AppConfig = settings, ToolPaths = paths };
             var json = JsonSerializer.Serialize(obj, JsonOpts);
             Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
             File.WriteAllText(_settingsPath, json);
+            return true;
         }
         catch
         {
-            // 写盘失败不阻塞主流程
+            return false;
         }
     }
 }

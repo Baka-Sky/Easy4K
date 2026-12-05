@@ -43,7 +43,7 @@ public static class VfiCatalog
     }
 
     /// <summary>种类顺序即 UI 顺序：ncnn 打头（全显卡可用），其后依次是 PyTorch 各模型族</summary>
-    public static IReadOnlyList<Family> Families { get; } = new Family[]
+    private static readonly Family[] AllFamilies = new Family[]
     {
         new("NCNN-RIFE（Vulkan，全显卡通用）",
             "全显卡通用 · 速度最快 · 显存占用低；画质略逊于 PyTorch 版 RIFE",
@@ -114,12 +114,15 @@ public static class VfiCatalog
             }),
     };
 
+    private static readonly Family[] ReleaseFamilies = AllFamilies.Where(f => !f.Variants.Any(v => v.IsDlss)).ToArray();
+    public static IReadOnlyList<Family> Families => App.IsDeveloperOrTestMode ? AllFamilies : ReleaseFamilies;
+
     /// <summary>开启 TensorRT 时可见的种类（只有 PyTorch 轨补帧）</summary>
     public static IReadOnlyList<string> TensorRtFamilyLabels { get; } =
         Families.Where(f => f.SupportsTensorRt).Select(f => f.Label).ToList();
 
     /// <summary>「种类」下拉框的显示文本</summary>
-    public static IReadOnlyList<string> FamilyLabels { get; } =
+    public static IReadOnlyList<string> FamilyLabels =>
         Families.Select(f => f.Label).ToList();
 
     /// <summary>按索引取种类；越界返回 null</summary>
@@ -166,7 +169,7 @@ public static class VfiCatalog
         modelName = NormalizeName(modelName);
         return string.IsNullOrEmpty(modelName)
             ? null
-            : Families.SelectMany(f => f.Variants).FirstOrDefault(v => v.Name == modelName);
+            : AllFamilies.SelectMany(f => f.Variants).FirstOrDefault(v => v.Name == modelName);
     }
 
     /// <summary>旧中文模型名 → 统一英文名（DLSS / FSR）</summary>

@@ -69,6 +69,12 @@ public sealed partial class MainWindow : Window
         Title = title;
         TitleTextBlock.Text = title;
 
+        App.DeveloperOrTestModeChanged += InitDebugOverlay;
+        Closed += (_, _) =>
+        {
+            App.DeveloperOrTestModeChanged -= InitDebugOverlay;
+            CompositionTarget.Rendering -= OnDebugRendering;
+        };
         InitDebugOverlay();
         InitWelcome();
 #if DEBUG
@@ -447,10 +453,7 @@ public sealed partial class MainWindow : Window
             if (e.Content is FrameworkElement page) HookPageLocalization(page);
             DispatcherQueue.TryEnqueue(ApplyLocalization);
             DispatcherQueue.TryEnqueue(RefreshCardGlass); // 新页面的卡片也要按当前主题换成玻璃/不透明
-#if DEBUG
-            // 切页 = 界面重建，刷新左下角的 UI 时间
-            DispatcherQueue.TryEnqueue(MarkUiUpdated);
-#endif
+            if (App.IsDeveloperOrTestMode) DispatcherQueue.TryEnqueue(MarkUiUpdated);
         };
         // 首页在构造函数前段就 Navigate 完了，那时还没订阅 Navigated，不补这一次的话
         // 首屏的字重/小字修正要等切一次页面才生效（表现为"刚开启有锯齿，切页就好了"）。
@@ -1052,6 +1055,16 @@ public sealed partial class MainWindow : Window
         if (tag == "tour")
         {
             StartTour();
+            return;
+        }
+
+        if (tag == "exittest")
+        {
+            if (App.TryDisableTestMode())
+                ShowNotice("测试模式已关闭", "DLSS 超分/补帧、调试信息与厂商限制已恢复为发行版默认。");
+            else
+                ShowNotice("未能关闭测试模式", "请检查配置目录的写入权限后重试。");
+            NavigateToHome();
             return;
         }
 
@@ -1742,12 +1755,6 @@ public sealed partial class MainWindow : Window
     /// <summary>打开临时目录（提取音频等动作的查看入口）。</summary>
     public void OpenTempFolder() => OpenFolder(Vm.TempRoot);
 
-    public Task ShowInfoDialogAsync(string title, string content)
-    {
-        ShowDialog(title, content);
-        return Task.CompletedTask;
-    }
-
     /// <summary>通用二选一对话框：返回 true = 主按钮，false = 关闭按钮（取消）。</summary>
     public async Task<bool> ShowChoiceDialogAsync(string title, string content, string primaryText, string closeText)
     {
@@ -1763,17 +1770,9 @@ public sealed partial class MainWindow : Window
         return await dlg.ShowLocalizedAsync() == ContentDialogResult.Primary;
     }
 
-    public Task ShowHelpAsync()
-    {
-        ShowDialog("使用说明", HelpText);
-        return Task.CompletedTask;
-    }
+    public Task ShowHelpAsync() => ShowInfoDialogAsync("使用说明", HelpText);
 
-    public Task ShowAboutAsync()
-    {
-        ShowDialog($"关于 Easy4K v{Vm.Version}", AboutText);
-        return Task.CompletedTask;
-    }
+    public Task ShowAboutAsync() => ShowInfoDialogAsync($"关于 Easy4K v{Vm.Version}", AboutText);
 
     /// <summary>按设置页选中的主题串应用主题（light / dark / system / acrylic / image）。</summary>
     public void ApplyThemeFromSettings(string theme)
@@ -1897,7 +1896,7 @@ public sealed partial class MainWindow : Window
         FontFamily = Application.Current.Resources["AppFontFamily"] as FontFamily
     };
 
-    private async void ShowDialog(string title, string content)
+    public async Task ShowInfoDialogAsync(string title, string content)
     {
         var dlg = new ContentDialog
         {
@@ -1977,15 +1976,34 @@ public sealed partial class MainWindow : Window
         catch { /* 取不到标题栏高度时保持 XAML 里的默认值 */ }
     }
 
-    // ===================== 开发叠层（仅 Debug 构建） =====================
+    private bool _debugOverlayWired;
 
-    /// <summary>Debug 构建专用：标题栏右侧实时显示指针指向的控件名，左下角常驻开发信息。
-    /// Release 下两个控件保持 Collapsed，不参与布局也不做任何计算。</summary>
+    /// <summary>「关闭测试模式」标签只出现在已开启测试模式的发行版；开发版默认全功能，不显示。</summary>
+    private void UpdateTestModeNavItem()
+        => ExitTestModeNavItem.Visibility = App.IsDeveloperOrTestMode && !App.IsDeveloperBuild
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    /// <summary>开发或测试模式下显示调试信息与指针所指控件名；关闭测试模式时立即隐藏。</summary>
     private void InitDebugOverlay()
     {
-#if DEBUG
+        UpdateTestModeNavItem();
+        if (!App.IsDeveloperOrTestMode)
+        {
+            DebugHoverText.Text = "";
+            DebugHoverText.Visibility = Visibility.Collapsed;
+            DebugInfoText.Visibility = Visibility.Collapsed;
+            CompositionTarget.Rendering -= OnDebugRendering;
+            return;
+        }
         DebugHoverText.Visibility = Visibility.Visible;
         DebugInfoText.Visibility = Visibility.Visible;
+        if (_debugOverlayWired)
+        {
+            RefreshDebugInfo();
+            return;
+        }
+        _debugOverlayWired = true;
 
         // UI 刷新时间：界面（运行中的这棵树）最后一次动的时刻，
         // 任何操作（点击/滚轮/按键/拖动）、切页、切主题、重绘都会刷新
@@ -2009,10 +2027,8 @@ public sealed partial class MainWindow : Window
 
         // 只认本窗口：窗口失活（切到别的程序）期间不再统计，切回来也不算"界面刷新"
         Activated += (_, e) => _isActivated = e.WindowActivationState != WindowActivationState.Deactivated;
-#endif
     }
 
-#if DEBUG
     /// <summary>界面最后一次动的时刻（运行期，不是源文件时间）</summary>
     private DateTime _uiUpdateAt = DateTime.Now;
 
@@ -2063,15 +2079,14 @@ public sealed partial class MainWindow : Window
             $"    UI Update on {_uiUpdateAt:yyyy:MM:dd:HH:mm:ss}\n" +
             $"BuildTime {buildTime} Do not distribute";
     }
-#endif
 
-#if DEBUG
     /// <summary>把指针下最上层的元素往上找一层带 x:Name 的控件，显示「类型 · 名称」。</summary>
     private void OnDebugPointerMoved(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
+        if (!App.IsDeveloperOrTestMode) return;
         try
         {
-            var p = e.GetCurrentPoint(RootLayout).Position;
+            var p = e.GetCurrentPoint(null).Position;
             var hit = VisualTreeHelper
                 .FindElementsInHostCoordinates(new Windows.Foundation.Point(p.X, p.Y), RootLayout)
                 .FirstOrDefault();
@@ -2108,7 +2123,6 @@ public sealed partial class MainWindow : Window
 
         return label is null ? typeName : $"{typeName}: {label}";
     }
-#endif
 
     /// <summary>把主题同时落到窗口根内容、根布局与 Frame。
     /// ContentDialog / ComboBox 弹出层挂在 XamlRoot 上，只继承 XamlRoot 根元素（ZoomHost）的主题；
@@ -2147,9 +2161,7 @@ public sealed partial class MainWindow : Window
             _ => "system"
         });
         Vm.Logger.Info($"主题切换为: {theme}");
-#if DEBUG
-        MarkUiUpdated();   // 切主题 = 界面重绘，刷新左下角 UI 时间
-#endif
+        if (App.IsDeveloperOrTestMode) MarkUiUpdated();
     }
 
     /// <summary>亚克力主题：半透明毛玻璃背景，颜色/透明度跟随系统主题，并持久化主题选择。</summary>

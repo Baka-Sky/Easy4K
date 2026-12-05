@@ -100,6 +100,12 @@ public partial class MainViewModel : ObservableObject
         // 旧配置可能存着中文模型名（如「DLSS 5 超分」），统一迁移到新的英文名
         _srModel = SrCatalog.NormalizeName(app.DefaultSrModel);
         _ifModel = VfiCatalog.NormalizeName(app.DefaultIfModel);
+        if (!App.IsDeveloperOrTestMode)
+        {
+            if (SrCatalog.IsDlss(_srModel)) _srModel = app.DefaultSrModel = "";
+            if (VfiCatalog.IsDlssModel(_ifModel))
+                _ifModel = app.DefaultIfModel = app.UseTensorRt ? "" : GetIfModels().FirstOrDefault() ?? "";
+        }
         _useSafeFrameRate = app.UseSafeFrameRate;
         _retryUhdOnCrash = app.RetryUhdOnCrash;
         _lowerQualityForVram = app.LowerQualityForVram;
@@ -750,15 +756,15 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>主管线 HDR 参数里的「AI 强度」只在 AI 路径出现</summary>
     public Microsoft.UI.Xaml.Visibility HdrAiStrengthVis
-        => SdrToHdr && HdrAiPath ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        => SdrToHdr && (HdrAiPath || App.IsDeveloperOrTestMode) ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     /// <summary>主管线 HDR 参数里的「饱和度 / 对比度」只在 NVEncC 路径出现</summary>
     public Microsoft.UI.Xaml.Visibility HdrNvEncVis
-        => SdrToHdr && !HdrAiPath ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        => SdrToHdr && (!HdrAiPath || App.IsDeveloperOrTestMode) ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     /// <summary>单文件视频 HDR 的「AI 强度」</summary>
     public Microsoft.UI.Xaml.Visibility SfHdrAiVis
-        => SfIsVideoHdr && HdrAiPath ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        => SfIsVideoHdr && (HdrAiPath || App.IsDeveloperOrTestMode) ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     // ===================== 运行状态 =====================
     [ObservableProperty]
@@ -1381,23 +1387,19 @@ public partial class MainViewModel : ObservableObject
     {
         get
         {
+            if (App.IsDeveloperOrTestMode)
+                return "使 FFmpeg 尝试 GPU 加速（拆帧解码 -hwaccel；合并帧使用所选后端，失败回退 CPU）";
             var gpu = Gpu;
             var (name, detail) = gpu.IsAmd
                 ? ("AMD AMF", "合并帧优先使用 AMF 硬件编码")
                 : gpu.IsNvidia
                     ? ("NVEncC", "合并帧优先使用 NVENC 硬件编码")
-                    : IsIntel(gpu.Name)
+                    : gpu.IsIntel
                         ? ("QSV", "合并帧优先使用 QSV 硬件编码")
-                        : ("GPU", "合并帧优先使用本机可用硬件编码器");
+                        : ("GPU", "未识别显卡厂商，合并帧使用 CPU 编码");
             return $"使FFmpeg尝试使用{name}硬件加速 (拆帧解码 -hwaccel / {detail}；失败自动回退 CPU)";
         }
     }
-
-    private static bool IsIntel(string gpuName) =>
-        gpuName.Contains("Intel", StringComparison.OrdinalIgnoreCase) ||
-        gpuName.Contains("Arc", StringComparison.OrdinalIgnoreCase) ||
-        gpuName.Contains("UHD Graphics", StringComparison.OrdinalIgnoreCase) ||
-        gpuName.Contains("Iris", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>切换界面显示的显卡来源：遥控时灌入远端显卡，断开时传 null 恢复本机显卡。
     /// 显存状态条与警告文本都由 Gpu 推导，换完必须重算，否则会出现「本机 6G 卡却按远端的提示」这类错判。</summary>
@@ -1877,6 +1879,7 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SfAudioRowVis))]
     [NotifyPropertyChangedFor(nameof(SfHdrRowVis))]
     [NotifyPropertyChangedFor(nameof(SfHdrAiVis))]
+    [NotifyPropertyChangedFor(nameof(SfHdrNvVis))]
     [NotifyPropertyChangedFor(nameof(SfStartButtonText))]
     [NotifyPropertyChangedFor(nameof(CanStartSingle))]
     private int _sfKindIndex;
@@ -2038,6 +2041,8 @@ public partial class MainViewModel : ObservableObject
         SfImageModels.Clear();
         for (var i = 0; i < SrCatalog.Families.Count; i++)
         {
+            // NGX VSR 是视频级处理，不能作为单张图片的逐帧引擎。
+            if (SrCatalog.IsDlssFamily(i)) continue;
             foreach (var m in SrCatalog.ModelsFor(i, SfImageScale))
             {
                 var exe = SrCommandBuilder.ExeFor(Tools, m);
@@ -2442,7 +2447,7 @@ public partial class MainViewModel : ObservableObject
             _interpolation = false; OnPropertyChanged(nameof(Interpolation));
             _mergeVideo = false; OnPropertyChanged(nameof(MergeVideo));
             _mergeAudio = false; OnPropertyChanged(nameof(MergeAudio));
-            _sdrToHdr = false; OnPropertyChanged(nameof(SdrToHdr));
+            SdrToHdr = false;
         }
         UpdateWarnings();
         PersistStepFlags();
@@ -2616,13 +2621,9 @@ public partial class MainViewModel : ObservableObject
         {
             _logger.Warn($"当前显卡 {Gpu.Name} 不支持 NVEncC 的 SDR→HDR，且未安装 AI HDR 模型，HDR 选项将被忽略");
         }
-        else if (value && !Gpu.SupportsHdr)
+        else if (value)
         {
-            _logger.Info($"当前显卡 {Gpu.Name} 非 RTX：SDR→HDR 将使用 AI 模型（HDRTVNet++）重建");
-        }
-        else if (value && !Tools.NvEncExists)
-        {
-            _logger.Warn("NVEncC64 未安装，HDR 转换无法执行，将仅输出 SDR");
+            _logger.Info(HdrRouteText);
         }
         OnPropertyChanged(nameof(HdrAiStrengthVis));
         OnPropertyChanged(nameof(HdrNvEncVis));
@@ -2696,15 +2697,9 @@ public partial class MainViewModel : ObservableObject
         SrModels.Clear();
         foreach (var m in SrCatalog.ModelsFor(SrEngineIndex, SrScale))
         {
-            // DLSS 没有 ncnn 引擎/模型文件：可用时（NVEncC 已部署）直接列出；
-            // 检测到 NVIDIA 显卡时按代际过滤（DLSS 3→RTX20+、4→RTX40+、5→RTX50+）
+            // 测试模式列出所有 DLSS 档位，实际执行仍需要 NVEncC。
             if (SrCatalog.IsDlss(m))
             {
-                if (!DlssAvailable) continue;
-                var v = SrCatalog.Find(m)?.Variant;
-                // --force-dlss（测试）时跳过代际过滤，便于在低代 NVIDIA 卡上验证命令与报错路径
-                if (!Easy4K.LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting
-                    && Gpu.IsNvidia && Gpu.Series > 0 && v is not null && !v.SupportsGpu(Gpu.Series)) continue;
                 SrModels.Add(m);
                 continue;
             }
@@ -2761,17 +2756,10 @@ public partial class MainViewModel : ObservableObject
         // 开启 TensorRT 时只保留支持加速的种类（PyTorch 轨补帧）
         if (UseTensorRt && !family.SupportsTensorRt) return Array.Empty<string>();
 
-        // DLSS 族按显卡代际过滤（DLSS 3→RTX20+、4→RTX40+、5→RTX50+）；其它族 MinSeries=0 不受影响
         var variants = family.Variants;
         // FSR 3.1 族：工具没部署时不列出（A/N/Intel 通用，不看显卡代际）
         if (variants.Any(v => v.IsFsr) && !File.Exists(Tools.Fsr3UpscalerExe))
             return Array.Empty<string>();
-        if (!Easy4K.LuminolEngine.ProcessingOrchestrator.ForceDlssForTesting
-            && Gpu.IsNvidia && Gpu.Series > 0)
-        {
-            if (variants.Any(v => v.IsDlss))
-                variants = variants.Where(v => v.SupportsGpu(Gpu.Series)).ToList();
-        }
         return variants.Select(v => v.Name).ToList();
     }
 
@@ -2779,15 +2767,15 @@ public partial class MainViewModel : ObservableObject
     public bool VfiTorchToolsReady => Tools.VfiTorchReady;
 
     /// <summary>PyTorch 轨补帧能否真正使用：工具就绪 + 必须是 NVIDIA 显卡（依赖 cupy/CUDA）</summary>
-    public bool VfiTorchUsable => Tools.VfiTorchReady && _gpu?.IsNvidia == true;
+    public bool VfiTorchUsable => Tools.VfiTorchReady && (App.IsDeveloperOrTestMode || _gpu?.IsNvidia == true);
 
     /// <summary>DLSS 超分 / DLSS 补帧能否使用：当前为 UI 预览临时放开，只要求 NVEncC 已部署。
     /// 正式限制应恢复为「NVIDIA RTX（NGX）」，见 DlssAvailable 的原始条件。
     /// 启动参数 --force-dlss 仍保留，用于强制走 DLSS 命令做失败路径测试。</summary>
-    public bool DlssAvailable => Tools.NvEncExists;
+    public bool DlssAvailable => App.IsDeveloperOrTestMode && Tools.NvEncExists;
 
     public string DlssHint => DlssAvailable
-        ? "DLSS 走 NVEncC 的 NGX VSR / NVOF FRUC（视频级处理）。代际支持：DLSS 3 需 RTX 20+，DLSS 4 需 RTX 40+，DLSS 5 需 RTX 50+；检测到 NVIDIA 显卡时会自动隐藏不支持的档位。"
+        ? "DLSS 走 NVEncC 的 NGX VSR / NVOF FRUC（视频级处理）。代际支持：DLSS 3 需 RTX 20+，DLSS 4 需 RTX 40+，DLSS 5 需 RTX 50+。测试模式可选择全部档位。"
         : "DLSS 超分/补帧需要 NVEncC（Tools\\NVEncC-7）；缺少时无法使用。";
 
     /// <summary>配置里的默认补帧模型（NCNN 引擎优先选中它）</summary>
@@ -3072,6 +3060,7 @@ public partial class MainViewModel : ObservableObject
             IfModel = IfModel,
             IfDriverKey = VfiCatalog.DriverKey(IfModel),
             IfMultiplier = IfMultiplier,
+            PreferredHardwareEncoder = EffectiveHardwareEncoder,
             // HDR 参数（滑块 0-200，NVEncC 最高 200）
             HdrSaturation = Math.Clamp(HdrSaturation, 0, 200),
             HdrContrast = Math.Clamp(HdrContrast, 0, 200),

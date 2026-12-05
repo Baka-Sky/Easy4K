@@ -325,7 +325,7 @@
                             <TextBlock x:Name="HwQualityLabel" Grid.Column="0" Text="CQ / QP 值" VerticalAlignment="Center" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"/>
                             <NumberBox x:Name="HwQualityBox" Grid.Column="1" Value="{x:Bind Vm.HwQuality, Mode=TwoWay}" Minimum="0" Maximum="51" SmallChange="1"
                                        SpinButtonPlacementMode="Compact" Width="120"/>
-                            <TextBlock x:Name="HwQualityHint" Grid.Column="2" Text="取值范围 0~51，数值越小画质越好、码率越高；未勾选 CQ/QP 时用默认档。两者互斥：开一个另一个自动关闭。仅硬件编码生效（编码器由显卡自动选择：N 卡 NVENC / A 卡 AMF），CPU 处理模式下不可用。"
+                            <TextBlock x:Name="HwQualityHint" Grid.Column="2" Text="取值范围 0~51，数值越小画质越好、码率越高；未勾选 CQ/QP 时用默认档。两者互斥：开一个另一个自动关闭。仅合并帧的硬件编码生效，CPU 处理模式下不可用。"
                                        VerticalAlignment="Center" FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
                         </Grid>
                         <CheckBox x:Name="SkipStartupSelfTestCb" Content="跳过测试（每次点开始处理不再先用 1 秒测试视频验证勾选流程，直接处理）"
@@ -337,6 +337,21 @@
                                   IsChecked="{x:Bind Vm.RetryUhdOnCrash, Mode=TwoWay}" FontSize="12"
                                   Visibility="{x:Bind Vm.CrashUhdOptionVis, Mode=OneWay}"/>
                         <CheckBox x:Name="LowerQualityCb" Content="降低部分画质以降低显存/内存占用 (NCNN: -u UHD 模式；PyTorch 轨补帧: FP16 半精度，不支持时自动回退；可与安全帧率共存)" IsChecked="{x:Bind Vm.LowerQualityForVram, Mode=TwoWay}" FontSize="12"/>
+                        <Grid ColumnSpacing="8" Visibility="{x:Bind Vm.EncodingOverridesVis, Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="硬件编码后端" VerticalAlignment="Center" FontSize="12"
+                                       FontFamily="{StaticResource AppFontMediumFamily}"/>
+                            <ComboBox x:Name="HardwareBackends" Grid.Column="1" MinWidth="180" HorizontalAlignment="Left"
+                                      SelectedIndex="{x:Bind Vm.HardwareEncoderIndex, Mode=TwoWay}"
+                                      Style="{StaticResource GlassComboBox}">
+                                <x:String>NVENC</x:String>
+                                <x:String>AMF</x:String>
+                                <x:String>QSV</x:String>
+                            </ComboBox>
+                        </Grid>
                         <CheckBox x:Name="GpuAccelerationCb" Content="{x:Bind Vm.GpuAccelerationLabel, Mode=OneWay}" IsChecked="{x:Bind Vm.UseGpuAcceleration, Mode=TwoWay}" FontSize="12"/>
                         <CheckBox x:Name="TensorRtCb" Content="使用 TensorRT 加速"
                                   IsChecked="{x:Bind Vm.UseTensorRt, Mode=TwoWay}" FontSize="12"/>

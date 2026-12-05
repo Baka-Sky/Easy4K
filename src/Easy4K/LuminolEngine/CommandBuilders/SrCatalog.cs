@@ -39,7 +39,7 @@ public static class SrCatalog
         IReadOnlyList<Variant> Variants);
 
     /// <summary>算法顺序即 UI 顺序：最通用的 Real-ESRGAN 打头，其后按「动漫 → 实拍 → 轻量」排列</summary>
-    public static IReadOnlyList<Family> Families { get; } = new Family[]
+    private static readonly Family[] AllFamilies = new Family[]
     {
         new("Real-ESRGAN（ncnn，动漫/实拍通用）", "esrgan",
             "动漫与实拍通吃 · 速度最快 · 最稳的默认选择",
@@ -157,8 +157,9 @@ public static class SrCatalog
             }),
     };
 
-    /// <summary>「种类」下拉框的显示文本</summary>
-    public static IReadOnlyList<string> FamilyLabels { get; } = Families.Select(f => f.Label).ToList();
+    private static readonly Family[] ReleaseFamilies = AllFamilies.Where(f => f.ExeKey != "dlss").ToArray();
+    public static IReadOnlyList<Family> Families => App.IsDeveloperOrTestMode ? AllFamilies : ReleaseFamilies;
+    public static IReadOnlyList<string> FamilyLabels => Families.Select(f => f.Label).ToArray();
 
     /// <summary>旧版本保存的中文模型名 → 新的统一英文名（DLSS / FSR）。
     /// 配置里残留旧名字时仍能对上模型，不会静默掉回默认。</summary>
@@ -180,7 +181,7 @@ public static class SrCatalog
     {
         modelName = NormalizeName(modelName);
         if (string.IsNullOrEmpty(modelName)) return null;
-        foreach (var f in Families)
+        foreach (var f in AllFamilies)
         {
             var v = f.Variants.FirstOrDefault(x => x.Name == modelName);
             if (v is not null) return (f, v);

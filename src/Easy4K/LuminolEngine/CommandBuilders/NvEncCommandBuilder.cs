@@ -7,7 +7,7 @@ namespace Easy4K.LuminolEngine.CommandBuilders;
 /// 饱和度/对比度默认 200/200（规格书）。</summary>
 public static class NvEncCommandBuilder
 {
-    /// <summary>SDR → HDR10 转换。saturation/contrast 按规格书钳制到 100-400。
+    /// <summary>SDR → HDR10 转换。saturation/contrast 按 NVEncC TrueHDR 支持范围钳制到 0-200。
     /// copySubtitles=true 时加 --sub-copy，把合并阶段带进来的内嵌字幕原样带到 HDR 产物里
     /// （NVEncC 默认只带视频和音轨，不显式声明会丢字幕）。</summary>
     public static string Build(string inputVideo, string outputVideo, int saturation, int contrast,
@@ -27,8 +27,8 @@ public static class NvEncCommandBuilder
         return args;
     }
 
-    /// <summary>把 HDR 参数限制在规格书允许的范围内（saturation 100-400, contrast 100-400）。</summary>
-    public static int ClampParam(int v) => Math.Clamp(v, 100, 400);
+    /// <summary>NVEncC --vpp-ngx-truehdr 的 saturation 与 contrast 均为 0~200。</summary>
+    public static int ClampParam(int v) => Math.Clamp(v, 0, 200);
 
     /// <summary>
     /// DLSS 增强（视频级）：NVIDIA NGX VSR 整段超分 + NVOF FRUC 整段补帧。

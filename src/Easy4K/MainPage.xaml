@@ -352,9 +352,12 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="HDR 参数" Style="{StaticResource FieldLabel}"/>
                             <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="11" Opacity="0.6" TextWrapping="Wrap"
-                                       Text="RTX 显卡用 NVEncC（饱和度/对比度生效）；其它显卡用 AI 模型（HDRTVNet++）按画面重建高光，输出 HDR10 的 MKV，速度取决于显卡。"/>
+                                       Text="{x:Bind Vm.HdrRouteText, Mode=OneWay}"/>
                         </Grid>
-                        <!-- AI 路径的亮度强度（非 RTX 才出现） -->
+                        <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind Vm.SfHdrNvVis, Mode=OneWay}">
+                            <NumberBox Header="NVEncC 饱和度" Value="{x:Bind Vm.HdrSaturation, Mode=TwoWay}" Minimum="0" Maximum="200" SmallChange="1" SpinButtonPlacementMode="Compact"/>
+                            <NumberBox Header="NVEncC 对比度" Value="{x:Bind Vm.HdrContrast, Mode=TwoWay}" Minimum="0" Maximum="200" SmallChange="1" SpinButtonPlacementMode="Compact"/>
+                        </StackPanel>
                         <Grid ColumnSpacing="8" Visibility="{x:Bind Vm.SfHdrAiVis, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="80"/>
@@ -386,8 +389,9 @@
                 <Border Style="{StaticResource CardBorder}" Visibility="{x:Bind Vm.SdrToHdrVis, Mode=OneWay}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="HDR 参数" Style="{StaticResource SectionTitle}"/>
-                        <!-- NVEncC 路径（TrueHDR）才有饱和度/对比度 -->
+                        <TextBlock Text="{x:Bind Vm.HdrRouteText, Mode=OneWay}" FontSize="11" Opacity="0.7" TextWrapping="Wrap"/>
                         <StackPanel Spacing="6" Visibility="{x:Bind Vm.HdrNvEncVis, Mode=OneWay}">
+                            <TextBlock Text="NVEncC HDR 参数" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"/>
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -407,6 +411,8 @@
                             <TextBlock Text="范围 0 ~ 200（NVEncC 最高 200，默认 200）" FontSize="11" Opacity="0.6"/>
                         </StackPanel>
                         <!-- AI 路径（非 RTX）没有 NVEncC 的饱和度/对比度，改为整体亮度强度 -->
+                        <TextBlock Text="AI HDR 参数" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"
+                                   Visibility="{x:Bind Vm.HdrAiStrengthVis, Mode=OneWay}"/>
                         <Grid ColumnSpacing="12" Visibility="{x:Bind Vm.HdrAiStrengthVis, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -419,7 +425,7 @@
                             <TextBlock Grid.Column="2" Text="{x:Bind Vm.HdrAiStrengthText, Mode=OneWay}"
                                        MinWidth="40" TextAlignment="Right" VerticalAlignment="Center" FontSize="12"/>
                         </Grid>
-                        <TextBlock Text="AI 强度：100% = 模型原始映射；调高整体更亮（仅对非 RTX 的 AI 重建生效）"
+                        <TextBlock Text="AI 强度：100% = 模型原始映射；调高整体更亮（仅对 AI HDR 重建生效）"
                                    FontSize="11" Opacity="0.6" TextWrapping="Wrap"
                                    Visibility="{x:Bind Vm.HdrAiStrengthVis, Mode=OneWay}"/>
                     </StackPanel>

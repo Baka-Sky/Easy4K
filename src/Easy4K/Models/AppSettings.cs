@@ -3,6 +3,7 @@ namespace Easy4K.Models;
 /// <summary>持久化到 appsettings.json 的用户配置（运行时也可改）</summary>
 public sealed class AppSettings
 {
+    public bool TestModeEnabled { get; set; }
     public string ToolsRoot { get; set; } = "Tools";
     public string TempRoot { get; set; } = "Temp";
     public string OutputRoot { get; set; } = "Output";
@@ -65,6 +66,9 @@ public sealed class AppSettings
 
     /// <summary>硬件编码质量模式："" = 用默认档 / "cq" = 恒定质量（NVENC -cq、AMF -qp_i/-qp_p、QSV -global_quality）/ "qp" = 固定量化参数（NVENC -rc constqp -qp、AMF cqp、QSV -q）。两者互斥。</summary>
     public string HwQualityMode { get; set; } = "";
+
+    /// <summary>合并帧时的 FFmpeg HEVC 编码器；空 = 按厂商，手动选择仅在开发/测试模式生效。</summary>
+    public string PreferredHardwareEncoder { get; set; } = "";
 
     /// <summary>硬件编码的 CQ / QP 取值 0~51：越小画质越好、码率越高（默认 18）</summary>
     public int HwQuality { get; set; } = 18;

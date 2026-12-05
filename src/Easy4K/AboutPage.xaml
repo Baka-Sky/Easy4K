@@ -49,10 +49,11 @@
                         </StackPanel>
 
                         <!-- 主题适配的黑白 logo 保持由 AboutPage.xaml.cs 加载 -->
-                        <Image x:Name="AboutLogo" Grid.Column="1"
-                               Width="180" Stretch="Uniform"
-                               Margin="0,0,7,0"
-                               HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" Margin="0,0,7,0" Padding="0" BorderThickness="0"
+                                Background="Transparent" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                AutomationProperties.Name="HikariVISION" Click="OnLogoClick">
+                            <Image x:Name="AboutLogo" Width="180" Stretch="Uniform"/>
+                        </Button>
                     </Grid>
                 </Border>
 
