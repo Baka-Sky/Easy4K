@@ -141,7 +141,7 @@
                         <StackPanel Spacing="4">
                             <TextBlock Text="处理选项" Style="{StaticResource SectionTitle}"/>
                             <CheckBox Content="拆帧" IsChecked="{x:Bind Vm.SplitFrames, Mode=TwoWay}" IsEnabled="{x:Bind Vm.SplitFramesLocked, Mode=OneWay}" FontSize="12"/>
-                            <CheckBox Content="超分" IsChecked="{x:Bind Vm.SuperResolution, Mode=TwoWay}" FontSize="12"/>
+                            <CheckBox Content="超分" IsChecked="{x:Bind Vm.SuperResolution, Mode=TwoWay}" IsEnabled="{x:Bind Vm.SrEnabledByTensorRt, Mode=OneWay}" FontSize="12"/>
                             <CheckBox Content="补帧" IsChecked="{x:Bind Vm.Interpolation, Mode=TwoWay}" FontSize="12"/>
                             <CheckBox Content="合并视频 (依赖拆帧)" IsChecked="{x:Bind Vm.MergeVideo, Mode=TwoWay}" FontSize="12"/>
                             <CheckBox Content="SDR -> HDR 转换" IsChecked="{x:Bind Vm.SdrToHdr, Mode=TwoWay}" IsEnabled="{x:Bind Vm.IsHdrEnabled, Mode=OneWay}" FontSize="12"/>
@@ -166,7 +166,9 @@
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
 
-                    <Border Grid.Column="0" Style="{StaticResource CardBorder}">
+                    <Border Grid.Column="0" Style="{StaticResource CardBorder}"
+                            Opacity="{x:Bind Vm.SrPanelOpacity, Mode=OneWay}"
+                            IsHitTestVisible="{x:Bind Vm.SrEnabledByTensorRt, Mode=OneWay}">
                         <StackPanel Spacing="6">
                             <TextBlock Text="超分设置" Style="{StaticResource SectionTitle}"/>
                             <!-- 先选算法（引擎），再选该算法下的具体模型 -->
@@ -234,16 +236,11 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="倍率" VerticalAlignment="Center" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"/>
-                                <ComboBox Grid.Column="1" SelectedItem="{x:Bind Vm.IfMultiplier, Mode=TwoWay}" IsEnabled="{x:Bind Vm.IfMultiplierEnabled, Mode=OneWay}" MinWidth="200" HorizontalAlignment="Stretch" Style="{StaticResource GlassComboBox}">
-                                    <x:Int32>2</x:Int32>
-                                    <x:Int32>3</x:Int32>
-                                    <x:Int32>4</x:Int32>
-                                    <x:Int32>5</x:Int32>
-                                </ComboBox>
+                                <ComboBox Grid.Column="1" x:Name="IfMultiplierCombo" ItemsSource="{x:Bind Vm.IfMultiplierOptions, Mode=OneWay}" SelectedItem="{x:Bind Vm.IfMultiplier, Mode=TwoWay}" IsEnabled="{x:Bind Vm.IfMultiplierEnabled, Mode=OneWay}" MinWidth="200" HorizontalAlignment="Stretch" Style="{StaticResource GlassComboBox}"/>
                             </Grid>
                             <!-- 目标帧率：填了它就以它为准（成片 fps 精确等于该值，避免 23.976×2=47.952 这种小数），
                                  下面那行会顺手算出实际比例与总帧数；填 0 = 回到上面的倍率 -->
-                            <Grid ColumnSpacing="8">
+                            <Grid ColumnSpacing="8" Visibility="{x:Bind Vm.TargetFpsRowVis, Mode=OneWay}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="64"/>
                                     <ColumnDefinition Width="*"/>
@@ -355,9 +352,12 @@
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="HDR 参数" Style="{StaticResource FieldLabel}"/>
                             <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="11" Opacity="0.6" TextWrapping="Wrap"
-                                       Text="RTX 显卡用 NVEncC（饱和度/对比度生效）；其它显卡用 AI 模型（HDRTVNet++）按画面重建高光，输出 HDR10 的 MKV，速度取决于显卡。"/>
+                                       Text="{x:Bind Vm.HdrRouteText, Mode=OneWay}"/>
                         </Grid>
-                        <!-- AI 路径的亮度强度（非 RTX 才出现） -->
+                        <StackPanel Orientation="Horizontal" Spacing="8" Visibility="{x:Bind Vm.SfHdrNvVis, Mode=OneWay}">
+                            <NumberBox Header="NVEncC 饱和度" Value="{x:Bind Vm.HdrSaturation, Mode=TwoWay}" Minimum="0" Maximum="200" SmallChange="1" SpinButtonPlacementMode="Compact"/>
+                            <NumberBox Header="NVEncC 对比度" Value="{x:Bind Vm.HdrContrast, Mode=TwoWay}" Minimum="0" Maximum="200" SmallChange="1" SpinButtonPlacementMode="Compact"/>
+                        </StackPanel>
                         <Grid ColumnSpacing="8" Visibility="{x:Bind Vm.SfHdrAiVis, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="80"/>
@@ -389,8 +389,9 @@
                 <Border Style="{StaticResource CardBorder}" Visibility="{x:Bind Vm.SdrToHdrVis, Mode=OneWay}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="HDR 参数" Style="{StaticResource SectionTitle}"/>
-                        <!-- NVEncC 路径（TrueHDR）才有饱和度/对比度 -->
+                        <TextBlock Text="{x:Bind Vm.HdrRouteText, Mode=OneWay}" FontSize="11" Opacity="0.7" TextWrapping="Wrap"/>
                         <StackPanel Spacing="6" Visibility="{x:Bind Vm.HdrNvEncVis, Mode=OneWay}">
+                            <TextBlock Text="NVEncC HDR 参数" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"/>
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
@@ -410,6 +411,8 @@
                             <TextBlock Text="范围 0 ~ 200（NVEncC 最高 200，默认 200）" FontSize="11" Opacity="0.6"/>
                         </StackPanel>
                         <!-- AI 路径（非 RTX）没有 NVEncC 的饱和度/对比度，改为整体亮度强度 -->
+                        <TextBlock Text="AI HDR 参数" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"
+                                   Visibility="{x:Bind Vm.HdrAiStrengthVis, Mode=OneWay}"/>
                         <Grid ColumnSpacing="12" Visibility="{x:Bind Vm.HdrAiStrengthVis, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -422,7 +425,7 @@
                             <TextBlock Grid.Column="2" Text="{x:Bind Vm.HdrAiStrengthText, Mode=OneWay}"
                                        MinWidth="40" TextAlignment="Right" VerticalAlignment="Center" FontSize="12"/>
                         </Grid>
-                        <TextBlock Text="AI 强度：100% = 模型原始映射；调高整体更亮（仅对非 RTX 的 AI 重建生效）"
+                        <TextBlock Text="AI 强度：100% = 模型原始映射；调高整体更亮（仅对 AI HDR 重建生效）"
                                    FontSize="11" Opacity="0.6" TextWrapping="Wrap"
                                    Visibility="{x:Bind Vm.HdrAiStrengthVis, Mode=OneWay}"/>
                     </StackPanel>

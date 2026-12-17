@@ -1,0 +1,37 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fa="using:FluentAvalonia.UI.Controls"
+        x:Class="Easy4K.Imagination.Views.SplashWindow"
+        Width="640" Height="400"
+        WindowDecorations="None"
+        CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        Background="#1A1A1A"
+        Title="Easy4K 3 · Imagination">
+
+  <Grid>
+    <Image x:Name="SplashImage"
+           Source="avares://Easy4K.Imagination/Assets/Splash.png"
+           Stretch="UniformToFill" />
+
+    <!-- 右上角关闭：启动阶段直接退出 -->
+    <Button x:Name="CloseButton"
+            Content="✕"
+            FontSize="14"
+            Foreground="White"
+            Background="Transparent"
+            BorderThickness="0"
+            Width="30" Height="30"
+            CornerRadius="15"
+            Padding="0"
+            HorizontalAlignment="Right" VerticalAlignment="Top"
+            Margin="0,8,8,0"
+            Click="OnCloseClick" />
+
+    <!-- 右下角检查进度 -->
+    <fa:FAProgressRing IsActive="True" IsIndeterminate="True"
+                       Width="22" Height="22"
+                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                       Margin="0,0,16,12" />
+  </Grid>
+</Window>

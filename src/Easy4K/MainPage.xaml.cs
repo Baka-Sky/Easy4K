@@ -85,31 +85,47 @@ public sealed partial class MainPage : Page
         Loaded += (_, _) =>
         {
             Vm.PropertyChanged += OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged += OnDeveloperModeChanged;
+            Vm.RefreshEncodingMode();
             // 回到主页时重读孤儿队列：任务可能已被后台守护进程取走执行，或被执行进程移除
             Vm.ReloadOrphanTasks();
         };
-        Unloaded += (_, _) => Vm.PropertyChanged -= OnVmPropertyChanged;
+        Unloaded += (_, _) =>
+        {
+            Vm.PropertyChanged -= OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged -= OnDeveloperModeChanged;
+        };
         // 初始填充「种类」与「模型」下拉框。
         // 「种类」必须对齐到配置里保存的补帧模型所属的族，否则选了 PyTorch 轨（RIFE / DRBA / GMFSS /
         // GIMM-VFI）重启后会掉回 NCNN 族，而回落的选中值还会把 DefaultIfModel 静默覆盖掉。
         var ifFamily = VfiCatalog.FamilyIndexOf(Vm.IfModel);
+        // 开启 TensorRT 且还没选模型：种类也不预选，等用户自己选
+        if (Vm.UseTensorRt && string.IsNullOrEmpty(Vm.IfModel)) ifFamily = -1;
         // 显卡拦截的兜底：配置里存的是 PyTorch 轨模型（依赖 CUDA / cupy，只有 N 卡能跑）但本机不可用
         // （A 卡 / 核显 / 没装 python-torch），启动时直接退回 NCNN-RIFE，否则还原出来的选择一跑就崩。
         // 下拉框的事件此时被抑制，走不到 OnIfEngineSelectionChanged 里的那层拦截，所以这里单独判一次。
         if (EnforceGpuGating && VfiCatalog.IsTorchFamily(ifFamily) && !Vm.VfiTorchUsable)
             ifFamily = 0;
+        // DLSS 补帧需要 NVIDIA RTX + NVEncC：配置里残留 DLSS 族时退回 NCNN
+        if (EnforceGpuGating && VfiCatalog.IsDlssFamily(ifFamily) && !Vm.DlssAvailable)
+            ifFamily = 0;
         _suppressIfEngineEvent = true;
         IfEngineCombo.ItemsSource = Vm.IfEngines.ToList();
-        IfEngineCombo.SelectedIndex = ifFamily;
-        Vm.IfEngineIndex = ifFamily;
+        var ifVisible = IfVisibleIndexFromFamily(ifFamily);
+        IfEngineCombo.SelectedIndex = ifVisible;
+        Vm.IfEngineIndex = IfFamilyFromVisibleIndex(ifVisible);
         _suppressIfEngineEvent = false;
         ReloadIfModelCombo();
 
         // 超分「算法」下拉框：对齐到配置里保存的模型所属算法（「模型」下拉框由 Vm.SrModels 绑定自动跟随）
         _suppressSrEngineEvent = true;
         SrEngineCombo.ItemsSource = Vm.SrEngines.ToList();
-        SrEngineCombo.SelectedIndex = Vm.SrEngineIndex;
+        var srFamily = Vm.SrEngineIndex;
+        if (EnforceGpuGating && SrCatalog.IsDlssFamily(srFamily) && !Vm.DlssAvailable)
+            srFamily = 0;
+        SrEngineCombo.SelectedIndex = srFamily;
         _suppressSrEngineEvent = false;
+        if (srFamily != Vm.SrEngineIndex) Vm.SwitchSrEngine(srFamily);
     }
 
     /// <summary>程序回填超分「算法」下拉框时抑制 SelectionChanged</summary>
@@ -122,6 +138,12 @@ public sealed partial class MainPage : Page
         if (_suppressSrEngineEvent) return;
         var idx = SrEngineCombo.SelectedIndex;
         if (idx < 0) return;
+        // DLSS 超分走 NVEncC NGX VSR（视频级），需要 NVIDIA RTX：A 卡/核显选不了
+        if (EnforceGpuGating && SrCatalog.IsDlssFamily(idx) && !Vm.DlssAvailable)
+        {
+            _ = WarnDlssSrNeedsNvidiaAsync();
+            return;
+        }
         Vm.SwitchSrEngine(idx);
     }
 
@@ -130,7 +152,7 @@ public sealed partial class MainPage : Page
 
     /// <summary>是否启用显卡拦截：非 NVIDIA 显卡选 PyTorch 轨（RIFE / DRBA / GMFSS / GIMM-VFI）
     /// 的种类或模型时弹窗提示并回退到 NCNN-RIFE。这些族依赖 CUDA / cupy，A 卡与核显跑不了。</summary>
-    private const bool EnforceGpuGating = true;
+    private static bool EnforceGpuGating => !App.IsDeveloperOrTestMode;
 
     /// <summary>切换补帧种类（模型族）：PyTorch 那几个族依赖 CUDA/cupy，非 N 卡弹窗并退回 NCNN-RIFE。</summary>
     private async void OnIfEngineSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -138,17 +160,75 @@ public sealed partial class MainPage : Page
         if (_suppressIfEngineEvent) return;
         var idx = IfEngineCombo.SelectedIndex;
         if (idx < 0) return;
+        // 下拉框可能只显示部分种类（开启 TensorRT 时），先换算成完整列表索引
+        var familyIdx = IfFamilyFromVisibleIndex(idx);
+        if (familyIdx < 0) return;
         // 只有 NCNN-RIFE（索引 0）走 Vulkan；其余族都是 PyTorch 轨，需要 NVIDIA
-        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(idx) && !Vm.VfiTorchUsable)
+        if (EnforceGpuGating && VfiCatalog.IsTorchFamily(familyIdx) && !Vm.VfiTorchUsable)
         {
             await WarnTorchEngineNeedsNvidiaAsync();
             return;
         }
-        Vm.IfEngineIndex = idx;
+        // DLSS 补帧走 NVEncC NVOF FRUC（视频级），需要 NVIDIA RTX
+        if (EnforceGpuGating && VfiCatalog.IsDlssFamily(familyIdx) && !Vm.DlssAvailable)
+        {
+            await WarnDlssIfNeedsNvidiaAsync();
+            return;
+        }
+        Vm.IfEngineIndex = familyIdx;
         ReloadIfModelCombo();
     }
 
     private async Task WarnTorchEngineNeedsNvidiaAsync()
+    {
+        // TensorRT 模式下列表本身没有 NCNN-RIFE 可回退：直接清空种类选择
+        var fallbackVisible = Vm.UseTensorRt ? -1 : 0;
+        _suppressIfEngineEvent = true;
+        try
+        {
+            IfEngineCombo.SelectedIndex = fallbackVisible;
+            Vm.IfEngineIndex = fallbackVisible < 0 ? -1 : 0;
+        }
+        finally { _suppressIfEngineEvent = false; }
+        ReloadIfModelCombo();
+
+        var dlg = new ContentDialog
+        {
+            Title = "这个补帧种类需要 NVIDIA 显卡",
+            Content = "RIFE / DRBA / GMFSS / GIMM-VFI 上游只有 PyTorch 实现，依赖 CUDA / cupy，"
+                    + "AMD 显卡与核显跑不了。\n\n"
+                    + "Bro 去买老黄的 RTX 显卡就可以开启本补帧种类了哦！\n\n"
+                    + (Vm.UseTensorRt
+                        ? "TensorRT 模式下没有 NCNN-RIFE 可回退，已清空种类选择。"
+                        : "已退回 NCNN-RIFE（Vulkan，全显卡通用）。"),
+            CloseButtonText = "知道了",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        await dlg.ShowLocalizedAsync();
+    }
+
+    /// <summary>选 DLSS 超分但显卡不支持：提示并退回原算法。</summary>
+    private async Task WarnDlssSrNeedsNvidiaAsync()
+    {
+        _suppressSrEngineEvent = true;
+        try { SrEngineCombo.SelectedIndex = Vm.SrEngineIndex; }
+        finally { _suppressSrEngineEvent = false; }
+
+        var dlg = new ContentDialog
+        {
+            Title = "DLSS 超分需要 NVIDIA RTX 显卡",
+            Content = "DLSS 超分由 NVEncC 的 NVIDIA NGX VSR 整段视频级重建，只有 NVIDIA RTX 20/30/40/50 系列可用。\n\n"
+                    + "当前显卡不支持（或未部署 Tools\\NVEncC-7），已退回原来的超分算法。",
+            CloseButtonText = "知道了",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        await dlg.ShowLocalizedAsync();
+    }
+
+    /// <summary>选 DLSS 补帧种类但显卡不支持：提示并退回 NCNN-RIFE。</summary>
+    private async Task WarnDlssIfNeedsNvidiaAsync()
     {
         _suppressIfEngineEvent = true;
         try
@@ -161,11 +241,35 @@ public sealed partial class MainPage : Page
 
         var dlg = new ContentDialog
         {
-            Title = "这个补帧种类需要 NVIDIA 显卡",
-            Content = "RIFE / DRBA / GMFSS / GIMM-VFI 上游只有 PyTorch 实现，依赖 CUDA / cupy，"
-                    + "AMD 显卡与核显跑不了。\n\n"
-                    + "Bro 去买老黄的 RTX 显卡就可以开启本补帧种类了哦！\n\n"
-                    + "已退回 NCNN-RIFE（Vulkan，全显卡通用）。",
+            Title = "DLSS 补帧需要 NVIDIA RTX 显卡",
+            Content = "DLSS 补帧由 NVEncC 的 NVIDIA NVOF FRUC 整段视频级插帧，只有 NVIDIA RTX 20/30/40/50 系列可用。\n\n"
+                    + "当前显卡不支持（或未部署 Tools\\NVEncC-7），已退回 NCNN-RIFE（Vulkan，全显卡通用）。",
+            CloseButtonText = "知道了",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = XamlRoot
+        };
+        await dlg.ShowLocalizedAsync();
+    }
+
+    /// <summary>DLSS 补帧模型无法使用时回退到非 DLSS 模型。</summary>
+    private async Task WarnDlssModelNeedsNvidiaAsync(string tried)
+    {
+        var fallback = Vm.GetIfModels().FirstOrDefault(x => !VfiCatalog.IsDlssModel(x)) ?? "";
+        _suppressIfModelEvent = true;
+        try
+        {
+            IfModelCombo.SelectedItem = fallback;
+            Vm.IfModel = fallback;
+            Vm.RefreshIfMultiplierLock(fallback);
+        }
+        finally { _suppressIfModelEvent = false; }
+
+        var dlg = new ContentDialog
+        {
+            Title = "DLSS 补帧需要 NVIDIA RTX 显卡",
+            Content = $"{tried} 由 NVEncC 的 NVIDIA NVOF FRUC 实现，只有 NVIDIA RTX 显卡可用。\n\n"
+                    + "当前显卡不支持（或未部署 Tools\\NVEncC-7）。\n"
+                    + $"已回退到：{fallback}",
             CloseButtonText = "知道了",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot
@@ -181,6 +285,70 @@ public sealed partial class MainPage : Page
     {
         if (e.PropertyName == nameof(Vm.IfModel))
             Vm.RefreshIfMultiplierLock(Vm.IfModel);
+        // 勾选/取消 TensorRT 会改变可用的「种类/算法」，这里重建下拉框
+        if (e.PropertyName == nameof(Vm.UseTensorRt))
+            RebuildEngineCombos();
+    }
+
+    /// <summary>开发版/测试模式切换：刷新调试相关显示，并重建下拉框让 DLSS 立即出现或隐藏。</summary>
+    private void OnDeveloperModeChanged()
+    {
+        Vm.RefreshEncodingMode();
+        if (!App.IsDeveloperOrTestMode)
+        {
+            // 关闭测试模式：DLSS 这类发行版不提供的能力立即清除，避免残留选择继续走 DLSS 流程
+            if (SrCatalog.IsDlss(Vm.SrModel) || Vm.SrEngineIndex >= SrCatalog.Families.Count)
+                Vm.SwitchSrEngine(0);
+            if (VfiCatalog.IsDlssModel(Vm.IfModel) || Vm.IfEngineIndex >= VfiCatalog.Families.Count)
+            {
+                Vm.IfEngineIndex = 0;
+                Vm.IfModel = "";
+            }
+        }
+        RebuildEngineCombos();
+    }
+
+    /// <summary>按当前 TensorRT 状态重建「种类/算法」下拉框，并同步模型列表。</summary>
+    private void RebuildEngineCombos()
+    {
+        if (!DispatcherQueue.HasThreadAccess) { DispatcherQueue.TryEnqueue(RebuildEngineCombos); return; }
+        _suppressSrEngineEvent = true;
+        _suppressIfEngineEvent = true;
+        var sr = Vm.SrEngines.ToList();
+        SrEngineCombo.ItemsSource = sr;
+        // SrEngineIndex = -1 表示「未选择算法」（开启 TensorRT 后的初始状态）
+        SrEngineCombo.SelectedIndex = sr.Count > 0 && Vm.SrEngineIndex >= 0
+            ? Math.Clamp(Vm.SrEngineIndex, 0, sr.Count - 1)
+            : -1;
+        var iff = Vm.IfEngines.ToList();
+        IfEngineCombo.ItemsSource = iff;
+        // IfEngineIndex = -1 表示「未选择种类」（开启 TensorRT 后的初始状态）
+        var ifVisible = IfVisibleIndexFromFamily(Vm.IfEngineIndex);
+        IfEngineCombo.SelectedIndex = iff.Count > 0 ? ifVisible : -1;
+        Vm.IfEngineIndex = IfFamilyFromVisibleIndex(IfEngineCombo.SelectedIndex);
+        _suppressSrEngineEvent = false;
+        _suppressIfEngineEvent = false;
+        if (sr.Count > 0) Vm.SwitchSrEngine(SrEngineCombo.SelectedIndex);
+        ReloadIfModelCombo();
+    }
+
+    /// <summary>完整列表里的种类索引 → 下拉框里的可见索引（开启 TensorRT 后下拉框只显示部分种类）；
+    /// 当前种类被过滤掉时退回第一项；-1（未选择）保持未选择。</summary>
+    private int IfVisibleIndexFromFamily(int familyIndex)
+    {
+        if (familyIndex < 0) return -1;
+        var label = VfiCatalog.At(familyIndex)?.Label;
+        var visible = Vm.IfEngines.ToList();
+        var idx = label is null ? -1 : visible.IndexOf(label);
+        return idx < 0 ? 0 : idx;
+    }
+
+    /// <summary>下拉框里的可见索引 → 完整列表里的种类索引；无效时返回 -1。</summary>
+    private int IfFamilyFromVisibleIndex(int visibleIndex)
+    {
+        var visible = Vm.IfEngines;
+        if (visibleIndex < 0 || visibleIndex >= visible.Count) return -1;
+        return VfiCatalog.IndexOfLabel(visible[visibleIndex]);
     }
 
     /// <summary>单文件「精度」下拉框：CPU 处理模式下不能选 fp16（FP16 权重包只能在 GPU 上跑）。
@@ -226,9 +394,10 @@ public sealed partial class MainPage : Page
         IfModelCombo.ItemsSource = models.ToList();
 
         // 选中规则：优先保留当前已选模型（切页重建时用户的选择不丢）；
-        // 其次配置里的默认模型；列表为空则保持占位符
+        // 其次配置里的默认模型；列表为空则保持占位符。
+        // 开启 TensorRT 时默认不预选模型（用户自己选），避免直接落到某个版本上
         string selected = "";
-        if (models.Count > 0)
+        if (models.Count > 0 && !(Vm.UseTensorRt && string.IsNullOrEmpty(Vm.IfModel)))
         {
             selected = models.Contains(Vm.IfModel) ? Vm.IfModel
                 : models.Contains(Vm.DefaultIfModel) ? Vm.DefaultIfModel
@@ -236,7 +405,7 @@ public sealed partial class MainPage : Page
         }
         IfModelCombo.SelectedItem = selected;
         Vm.IfModel = selected;
-        Vm.RefreshIfMultiplierLock(selected); // 重建后显式刷新倍率锁定（v2/v3 老模型禁用倍率）
+        Vm.RefreshIfMultiplierLock(selected); // 重建后显式刷新倍率锁定（v2/v3 老模型禁用倍率；FSR 只给 2/4）
         IfModelCombo.SelectionChanged += OnIfModelSelectionChanged;
     }
 
@@ -249,6 +418,11 @@ public sealed partial class MainPage : Page
         if (EnforceGpuGating && VfiCatalog.IsTorchModel(m) && !Vm.VfiTorchUsable)
         {
             _ = WarnTorchModelNeedsNvidiaAsync(m);
+            return;
+        }
+        if (EnforceGpuGating && VfiCatalog.IsDlssModel(m) && !Vm.DlssAvailable)
+        {
+            _ = WarnDlssModelNeedsNvidiaAsync(m);
             return;
         }
         if (m != Vm.IfModel) Vm.IfModel = m;
@@ -279,8 +453,9 @@ public sealed partial class MainPage : Page
             Title = "这个模型需要 NVIDIA 显卡",
             Content = $"{tried} 上游只有 PyTorch 版实现，依赖 CUDA / cupy，AMD 显卡与核显跑不了。\n\n"
                     + "Bro 去买老黄的 RTX 显卡就可以开启本补帧模型了哦！\n\n"
-                    + "AMD / Intel 显卡请继续用 NCNN-RIFE 种类下的模型。\n"
-                    + $"已回退到：{fallback}",
+                    + (string.IsNullOrEmpty(fallback)
+                        ? "当前列表里没有可回退的模型，已清空选择。"
+                        : $"已回退到：{fallback}"),
             CloseButtonText = "知道了",
             DefaultButton = ContentDialogButton.Close,
             XamlRoot = XamlRoot

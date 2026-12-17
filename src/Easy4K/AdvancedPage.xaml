@@ -145,7 +145,9 @@
                 </Border>
 
                 <!-- 涡轮模式：把 CPU 侧（拆帧/去重判决/回填）与 GPU 侧（超分/补帧）按块同时开工，音频链路再独立并行 -->
-                <Border Style="{StaticResource CardBorder}">
+                <Border Style="{StaticResource CardBorder}"
+                        Opacity="{x:Bind Vm.TurboPanelOpacity, Mode=OneWay}"
+                        IsHitTestVisible="{x:Bind Vm.TurboEnabled, Mode=OneWay}">
                     <StackPanel Spacing="6">
                         <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
@@ -163,7 +165,7 @@
                         </Grid>
 
                         <ToggleSwitch x:Name="TurboSwitch" OnContent="已开启" OffContent="已关闭"
-                                      IsOn="{x:Bind Vm.TurboMode, Mode=TwoWay}" Toggled="OnTurboToggled" FontSize="12"/>
+                                      IsOn="{x:Bind Vm.TurboMode, Mode=TwoWay}" IsEnabled="{x:Bind Vm.TurboEnabled, Mode=OneWay}" Toggled="OnTurboToggled" FontSize="12"/>
 
                         <TextBlock TextWrapping="Wrap" FontSize="11" Opacity="0.6"
                                    Text="把视频按帧号切成若干段，每段各自跑一条完整流水线并行处理，全部完成后按顺序汇总帧再统一合并。由于数据吞吐巨大，本功能要求临时目录必须为固态存储介质。"/>
@@ -226,7 +228,7 @@
                     <StackPanel Spacing="2">
                         <TextBlock Text="高级性能选项" Style="{StaticResource SectionTitle}"/>
                         <TextBlock Text="解析线程（解码 / 推理+编码）" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}" Margin="0,2,0,0"/>
-                        <Grid ColumnSpacing="10">
+                        <Grid ColumnSpacing="10" Opacity="{x:Bind Vm.SrThreadsOpacity, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
@@ -239,8 +241,8 @@
                                     <TextBlock Text="{x:Bind Vm.SrDecodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
-                                        IsEnabled="{x:Bind Vm.ThreadsEditable, Mode=OneWay}"
+                                <Slider Minimum="{x:Bind Vm.SrThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                        IsEnabled="{x:Bind Vm.SrThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.SrDecodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2">
@@ -249,12 +251,12 @@
                                     <TextBlock Text="{x:Bind Vm.SrEncodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
-                                        IsEnabled="{x:Bind Vm.ThreadsEditable, Mode=OneWay}"
+                                <Slider Minimum="{x:Bind Vm.SrThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                        IsEnabled="{x:Bind Vm.SrThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.SrEncodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>
                         </Grid>
-                        <Grid ColumnSpacing="10">
+                        <Grid ColumnSpacing="10" Opacity="{x:Bind Vm.IfThreadsOpacity, Mode=OneWay}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
@@ -267,8 +269,8 @@
                                     <TextBlock Text="{x:Bind Vm.IfDecodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
-                                        IsEnabled="{x:Bind Vm.ThreadsEditable, Mode=OneWay}"
+                                <Slider Minimum="{x:Bind Vm.IfThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                        IsEnabled="{x:Bind Vm.IfThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.IfDecodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2">
@@ -277,8 +279,8 @@
                                     <TextBlock Text="{x:Bind Vm.IfEncodeText, Mode=OneWay}" HorizontalAlignment="Right"
                                                FontSize="11" FontWeight="SemiBold"/>
                                 </Grid>
-                                <Slider Minimum="1" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
-                                        IsEnabled="{x:Bind Vm.ThreadsEditable, Mode=OneWay}"
+                                <Slider Minimum="{x:Bind Vm.IfThreadsSliderMin, Mode=OneWay}" Maximum="32" StepFrequency="1" SnapsTo="StepValues"
+                                        IsEnabled="{x:Bind Vm.IfThreadsEnabled, Mode=OneWay}"
                                         Value="{x:Bind Vm.IfEncodeThreadsSlide, Mode=TwoWay}"/>
                             </StackPanel>
                         </Grid>
@@ -323,7 +325,7 @@
                             <TextBlock x:Name="HwQualityLabel" Grid.Column="0" Text="CQ / QP 值" VerticalAlignment="Center" FontSize="12" FontFamily="{StaticResource AppFontMediumFamily}"/>
                             <NumberBox x:Name="HwQualityBox" Grid.Column="1" Value="{x:Bind Vm.HwQuality, Mode=TwoWay}" Minimum="0" Maximum="51" SmallChange="1"
                                        SpinButtonPlacementMode="Compact" Width="120"/>
-                            <TextBlock x:Name="HwQualityHint" Grid.Column="2" Text="取值范围 0~51，数值越小画质越好、码率越高；未勾选 CQ/QP 时用默认档。两者互斥：开一个另一个自动关闭。仅硬件编码生效（编码器由显卡自动选择：N 卡 NVENC / A 卡 AMF），CPU 处理模式下不可用。"
+                            <TextBlock x:Name="HwQualityHint" Grid.Column="2" Text="取值范围 0~51，数值越小画质越好、码率越高；未勾选 CQ/QP 时用默认档。两者互斥：开一个另一个自动关闭。仅合并帧的硬件编码生效，CPU 处理模式下不可用。"
                                        VerticalAlignment="Center" FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
                         </Grid>
                         <CheckBox x:Name="SkipStartupSelfTestCb" Content="跳过测试（每次点开始处理不再先用 1 秒测试视频验证勾选流程，直接处理）"
@@ -335,7 +337,24 @@
                                   IsChecked="{x:Bind Vm.RetryUhdOnCrash, Mode=TwoWay}" FontSize="12"
                                   Visibility="{x:Bind Vm.CrashUhdOptionVis, Mode=OneWay}"/>
                         <CheckBox x:Name="LowerQualityCb" Content="降低部分画质以降低显存/内存占用 (NCNN: -u UHD 模式；PyTorch 轨补帧: FP16 半精度，不支持时自动回退；可与安全帧率共存)" IsChecked="{x:Bind Vm.LowerQualityForVram, Mode=TwoWay}" FontSize="12"/>
+                        <Grid ColumnSpacing="8" Visibility="{x:Bind Vm.EncodingOverridesVis, Mode=OneWay}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="硬件编码后端" VerticalAlignment="Center" FontSize="12"
+                                       FontFamily="{StaticResource AppFontMediumFamily}"/>
+                            <ComboBox x:Name="HardwareBackends" Grid.Column="1" MinWidth="180" HorizontalAlignment="Left"
+                                      SelectedIndex="{x:Bind Vm.HardwareEncoderIndex, Mode=TwoWay}"
+                                      Style="{StaticResource GlassComboBox}">
+                                <x:String>NVENC</x:String>
+                                <x:String>AMF</x:String>
+                                <x:String>QSV</x:String>
+                            </ComboBox>
+                        </Grid>
                         <CheckBox x:Name="GpuAccelerationCb" Content="{x:Bind Vm.GpuAccelerationLabel, Mode=OneWay}" IsChecked="{x:Bind Vm.UseGpuAcceleration, Mode=TwoWay}" FontSize="12"/>
+                        <CheckBox x:Name="TensorRtCb" Content="使用 TensorRT 加速"
+                                  IsChecked="{x:Bind Vm.UseTensorRt, Mode=TwoWay}" FontSize="12"/>
                         <CheckBox x:Name="CpuProcessingCb" Content="使用CPU处理所有模型 (超分/补帧 NCNN -g -1；注意：超分无 CPU 后端会自动升级为 GPU、SDR→HDR 固定用 NVIDIA GPU；速度很慢，仅在 GPU 不可用/不稳定时建议开启)"
                                   Checked="OnUseCpuProcessingChecked"
                                   Unchecked="OnUseCpuProcessingUnchecked"
@@ -344,6 +363,10 @@
                                   IsChecked="{x:Bind Vm.NoReport, Mode=TwoWay}" FontSize="12"/>
                         <CheckBox x:Name="ReportAutoOpenCb" Content="报告生成后自动用浏览器打开（关掉后报告照常生成，但不再弹浏览器）"
                                   IsChecked="{x:Bind Vm.ReportAutoOpen, Mode=TwoWay}" FontSize="12"/>
+
+                        <!-- 倒转超分/补帧流水线：默认先超分后补帧，勾选后先补帧后超分 -->
+                        <CheckBox x:Name="ReverseOrderCb" Content="倒转超分补帧流水线（先补帧后超分）"
+                                  IsChecked="{x:Bind Vm.ReverseSrIfOrder, Mode=TwoWay}" FontSize="12"/>
                     </StackPanel>
                 </Border>
 

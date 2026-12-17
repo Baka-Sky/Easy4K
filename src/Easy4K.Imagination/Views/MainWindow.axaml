@@ -1,0 +1,132 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:fa="using:FluentAvalonia.UI.Controls"
+        x:Class="Easy4K.Imagination.Views.MainWindow"
+        Title="Easy4K 3 · Imagination"
+        Width="1280" Height="800"
+        MinWidth="1024" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource PageBgBrush}">
+
+  <Grid RowDefinitions="Auto,*">
+
+    <!-- 图片背景主题（theme=image）：整窗铺图 + 半透明覆盖层 -->
+    <Image x:Name="BackdropImage" Grid.RowSpan="2"
+           Stretch="UniformToFill" IsVisible="False" IsHitTestVisible="False" />
+    <Border x:Name="BackdropOverlay" Grid.RowSpan="2"
+            Background="#731C1C1C" IsVisible="False" IsHitTestVisible="False" />
+
+    <!-- 自定义标题栏：Logo + 产品名 + 代号 + 版本 + 导航 -->
+    <Border Grid.Row="0" Height="48" Padding="16,0" Background="Transparent">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Image Width="24" Height="24"
+                 Source="avares://Easy4K.Imagination/Assets/TitleBarIcon.png" />
+          <TextBlock x:Name="TitleText" Classes="brand" Text="Easy4K 3" />
+          <Border Classes="badge">
+            <TextBlock Classes="badgeText" Text="Imagination" />
+          </Border>
+          <TextBlock x:Name="VersionText" FontSize="11" Opacity="0.55" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2"
+                    HorizontalAlignment="Center" VerticalAlignment="Stretch">
+          <Button x:Name="NavHome" Classes="nav" Content="主页" Click="OnNavHome" />
+          <Button x:Name="NavAdv" Classes="nav" Content="高级" Click="OnNavAdv" />
+          <Button x:Name="NavProgress" Classes="nav" Content="进行中" IsVisible="False" Click="OnNavProgress" />
+          <Button x:Name="NavIntro" Classes="nav" Content="开场" IsVisible="False" Click="OnNavIntro" />
+          <Button x:Name="NavGuide" Classes="nav" Content="引导" IsVisible="False" Click="OnNavGuide" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <Button x:Name="RemoteClientBtn" Classes="glass" Content="遥控" Click="OnOpenRemoteClient"
+                  ToolTip.Tip="遥控另一台 Easy4K" />
+          <Button Classes="glass" Content="⚙" Width="36" Padding="0" Click="OnNavSettings" ToolTip.Tip="设置" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" RowDefinitions="Auto,Auto,*">
+      <ProgressBar x:Name="ThinProgress" Grid.Row="0" Height="3"
+                   Minimum="0" Maximum="100" IsVisible="False" />
+
+      <Border x:Name="RemoteBanner" Grid.Row="1" IsVisible="False"
+              Background="#33FFB300" BorderBrush="#66FFB300" BorderThickness="0,0,0,1" Padding="12,6">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+          <TextBlock Text="⚠" Foreground="#FFFFB05A" VerticalAlignment="Center" />
+          <TextBlock x:Name="RemoteBannerText" Grid.Column="1" FontSize="13" FontWeight="SemiBold"
+                     VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          <Button Grid.Column="2" Classes="glass" Content="断开" Click="OnRemoteBannerDisconnect" />
+        </Grid>
+      </Border>
+
+      <ContentControl x:Name="RootHost" Grid.Row="2" />
+    </Grid>
+
+    <!-- 窗口底部通知条 -->
+    <Border x:Name="NoticeBar" IsVisible="False"
+            HorizontalAlignment="Center" VerticalAlignment="Bottom"
+            Margin="24,0,24,20" Padding="16,12" MaxWidth="760" Classes="card">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+        <StackPanel Spacing="4" VerticalAlignment="Center">
+          <TextBlock x:Name="NoticeTitle" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+          <TextBlock x:Name="NoticeMessage" FontSize="13" TextWrapping="Wrap" Opacity="0.75" />
+        </StackPanel>
+        <Button x:Name="NoticeActionButton" Grid.Column="1" Classes="glass" IsVisible="False" Click="OnNoticeAction" />
+        <Button Grid.Column="2" Classes="glass" Content="知道了" Click="OnNoticeClose" />
+      </Grid>
+    </Border>
+
+    <!-- 远程控制（服务端）覆盖层 -->
+    <Border x:Name="RemoteOverlay" Grid.RowSpan="2" IsVisible="False"
+            Background="{DynamicResource PageBgBrush}">
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="560">
+        <fa:FAProgressRing IsActive="True" Width="72" Height="72" HorizontalAlignment="Center" />
+        <TextBlock x:Name="RemoteTitle" Text="正在等待客户端设备链接"
+                   FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center"
+                   TextAlignment="Center" TextWrapping="Wrap" />
+        <TextBlock x:Name="RemoteHint" FontSize="13" Opacity="0.7" HorizontalAlignment="Center"
+                   TextAlignment="Center" TextWrapping="Wrap"
+                   Text="请在同一局域网内，用 Easy4K 手机客户端连接以下地址" />
+        <Border Classes="card" HorizontalAlignment="Center">
+          <StackPanel Spacing="6">
+            <TextBlock x:Name="RemoteAddress" FontFamily="Consolas" FontSize="22" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" TextAlignment="Center" />
+            <TextBlock x:Name="RemotePort" FontSize="12" Opacity="0.7"
+                       HorizontalAlignment="Center" TextAlignment="Center" />
+            <TextBlock x:Name="RemoteKeyText" FontSize="13" Opacity="0.85"
+                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"
+                       IsVisible="False" />
+          </StackPanel>
+        </Border>
+        <Button Content="结束远程控制" HorizontalAlignment="Center" Classes="glass" Click="OnStopRemoteControl" />
+      </StackPanel>
+    </Border>
+
+    <!-- 首次启动欢迎层（迁移版：静态排版 + 淡入，不再复刻 WelcomeHero 的粒子动画） -->
+    <Border x:Name="WelcomeOverlay" Grid.RowSpan="2" IsVisible="False"
+            Background="{DynamicResource PageBgBrush}">
+      <Grid>
+        <Image x:Name="WelcomeLogo" Width="360" Stretch="Uniform"
+               HorizontalAlignment="Center" VerticalAlignment="Center"
+               Source="avares://Easy4K.Imagination/Assets/AboutLogo_white.png"
+               Opacity="0.92" />
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="24,0,24,90" Spacing="10" MaxWidth="760">
+          <TextBlock Text="欢迎使用 Easy4K 3" FontSize="34" FontWeight="Bold"
+                     HorizontalAlignment="Center" TextAlignment="Center" />
+          <TextBlock Text="代号 Imagination · Avalonia 迁移测试版"
+                     FontSize="16" Opacity="0.85" HorizontalAlignment="Center" TextAlignment="Center" />
+          <TextBlock Text="体验旗舰级的软件性能，体验旗舰级的超分补帧体验"
+                     FontSize="14" Opacity="0.65" HorizontalAlignment="Center" TextAlignment="Center" />
+          <TextBlock Text="如果您是老手，您可以选择跳过新手教程"
+                     FontSize="13" Opacity="0.55" HorizontalAlignment="Center" TextAlignment="Center" />
+          <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center" Margin="0,10,0,0">
+            <Button Content="跳过" MinWidth="120" Classes="glass" Click="OnWelcomeSkip" />
+            <Button Content="进入新手教程" MinWidth="160" Classes="glass" Click="OnWelcomeTour" />
+          </StackPanel>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

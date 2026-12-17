@@ -42,6 +42,8 @@ public sealed partial class AdvancedPage : Page
 
         _lastConfirmedThreads = Vm.ThreadCount;
 
+        // TensorRT 是否可用按显卡决定（需要 NVIDIA 显卡与驱动），在 UpdateCpuDependentCheckBoxes 里统一置灰
+
         // 卡片右下角插图（帧去重 / 音频超分）：浅色主题用黑版、深色主题用白版（主题变化时换图）。
         // 构造期就发起解码（与页面构建/布局重叠，不等 Loaded），否则图片会在页面已经显示出来之后才"跳"出来。
         ApplyCardArt();
@@ -66,9 +68,15 @@ public sealed partial class AdvancedPage : Page
         Loaded += (_, _) =>
         {
             Vm.PropertyChanged += OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged += Vm.RefreshEncodingMode;
+            Vm.RefreshEncodingMode();
             UpdateCpuDependentCheckBoxes();
         };
-        Unloaded += (_, _) => Vm.PropertyChanged -= OnVmPropertyChanged;
+        Unloaded += (_, _) =>
+        {
+            Vm.PropertyChanged -= OnVmPropertyChanged;
+            App.DeveloperOrTestModeChanged -= Vm.RefreshEncodingMode;
+        };
     }
 
     /// <summary>选择 HTML 报告保存目录（与主页的临时目录选择同一套选择器）。</summary>
@@ -496,6 +504,10 @@ public sealed partial class AdvancedPage : Page
         SafeFrameRateCb.IsEnabled = enabled;
         LowerQualityCb.IsEnabled = enabled;
         GpuAccelerationCb.IsEnabled = enabled;
+        HardwareBackends.IsEnabled = enabled && Vm.UseGpuAcceleration;
+        // TensorRT 只作用于 PyTorch 轨补帧：CPU 模式下禁用；非 N 卡仍可勾选以便查看 UI，
+        // 但启动时会自动清除（见 App 启动时的显卡检查），避免自检卡死
+        TensorRtCb.IsEnabled = enabled;
         // CPU 模式下 -g -1 固定走 CPU，GPU 选择没有意义：一起置灰
         PipelineGpuCb.IsEnabled = enabled;
         PipelineGpuHint.Opacity = enabled ? 0.6 : 0.25;
@@ -522,6 +534,8 @@ public sealed partial class AdvancedPage : Page
             else UpdateAudioSrHint();
             return;
         }
+        if (e.PropertyName == nameof(Vm.UseGpuAcceleration))
+            HardwareBackends.IsEnabled = !Vm.UseCpuProcessing && Vm.UseGpuAcceleration;
         if (e.PropertyName != nameof(Vm.UseCpuProcessing)) return;
 
         UpdateCpuDependentCheckBoxes();

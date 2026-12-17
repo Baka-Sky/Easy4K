@@ -29,6 +29,7 @@ public sealed class ProcessingContext
     /// 空串 = 走 ncnn 轨（rife-ncnn-vulkan），非空 = 走 PyTorch 轨（仅 NVIDIA）。</summary>
     public string IfDriverKey { get; set; } = "";
     public int IfMultiplier { get; set; } = 2;
+    public string PreferredHardwareEncoder { get; set; } = "";
     public int HdrSaturation { get; set; } = 200;
     public int HdrContrast { get; set; } = 200;
     /// <summary>AI HDR 重建的亮度强度（50~150，100 = 模型原始映射）</summary>
@@ -122,10 +123,24 @@ public sealed class ProcessingOrchestrator
         public bool Segmented;
         /// <summary>PySceneDetect 检出的剪切点（源视频 0 基帧号 = 新镜头第一帧）</summary>
         public List<int> SceneCuts = new();
+        /// <summary>超分是否在帧级执行（DLSS 超分改为合并后视频级执行，帧级阶段跳过）</summary>
+        public bool SrAtFrameLevel;
+        /// <summary>补帧是否在帧级执行（DLSS 补帧改为合并后视频级执行，帧级阶段跳过）</summary>
+        public bool IfAtFrameLevel;
+        /// <summary>本次是否需要合并后执行 DLSS（NGX VSR / NVOF FRUC）</summary>
+        public bool DlssPending;
+        /// <summary>倒转流水线：先补帧后超分（仅超分与补帧都走帧级处理时生效）</summary>
+        public bool ReverseOrder;
+        /// <summary>超分阶段的输入目录：正常 = 拆分帧；倒转 = 补帧产物</summary>
+        public string SrInputDir = "";
     }
 
     /// <summary>本次是否抑制桌面 ERROR 报告（用户主动中止，如选择「更换其他模型」）。</summary>
     public bool SuppressFailureReport { get; private set; }
+
+    /// <summary>测试用：绕过 NVIDIA RTX 检查，强制在任意显卡（含 AMD）上执行 DLSS 命令。
+    /// 由 --force-dlss 启动参数置位；NVEncC / NGX 不可用时会在 DLSS 阶段给出真实报错。</summary>
+    public static bool ForceDlssForTesting { get; set; }
 
     /// <summary>运行整个流水线。阶段顺序与《Easy4K流水线逻辑》一致：
     /// 测试（上层 RunPreProcessTestAsync）→ 拆帧 → 超分 → 补帧 → AudioSR → 合并 → 视频审查。
@@ -135,6 +150,9 @@ public sealed class ProcessingOrchestrator
         SuppressFailureReport = false;
         var st = PreparePipeline(ctx);
         if (st is null) return null;
+
+        // ============ 阶段0：TensorRT 编译（流水线第一步；缺少组件或编译失败直接停止） ============
+        if (!await TensorRtCompileStageAsync(st, ct)) return null;
 
         // 转场检测（PySceneDetect）：只勾了补帧才需要；结果在合并阶段用于"转场处不插值"。
         // 放在最前面（马上就能看到进度），但拆帧若会重跑，先作废旧切点，避免"复用旧结果配新帧"。
@@ -163,11 +181,8 @@ public sealed class ProcessingOrchestrator
             // 内部优化（不属于对外阶段）：涡轮块级流水 + 帧去重（原阶段1.5）
             await RunTurboAndDedupAsync(st, ct);
 
-            // ============ 阶段3：超分 ============
-            if (!await SuperResStageAsync(st, ct)) return null;
-
-            // ============ 阶段4：补帧 ============
-            if (!await InterpolationStageAsync(st, ct)) return null;
+            // ============ 阶段3/4：超分与补帧（顺序可由「倒转流水线」切换） ============
+            if (!await RunFrameStagesAsync(st, ct)) return null;
         }
 
         // ============ 阶段5：AudioSR 分支 ============
@@ -204,6 +219,29 @@ public sealed class ProcessingOrchestrator
         return FinalizeOutput(st);
     }
 
+    /// <summary>按配置顺序执行帧级超分与补帧：默认先超分后补帧；「倒转流水线」开启时先补帧后超分。</summary>
+    private async Task<bool> RunFrameStagesAsync(PipelineState st, CancellationToken ct)
+    {
+        if (st.ReverseOrder)
+        {
+            if (!await InterpolationStageAsync(st, ct)) return false;
+            if (!await SuperResStageAsync(st, ct)) return false;
+        }
+        else
+        {
+            if (!await SuperResStageAsync(st, ct)) return false;
+            if (!await InterpolationStageAsync(st, ct)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>合并阶段使用的最终帧目录：倒转流水线时超分在最后，用 SrFrames。</summary>
+    private static string FinalFrameDir(PipelineState st)
+        => st.ReverseOrder ? st.SrFrames
+            : st.IfAtFrameLevel ? st.IfFrames
+            : st.SrAtFrameLevel ? st.SrFrames
+            : st.InputFrames;
+
     /// <summary>准备运行状态：目录、总帧数、补帧目标、磁盘预估。返回 null 表示无法继续。</summary>
     private PipelineState? PreparePipeline(ProcessingContext ctx)
     {
@@ -224,13 +262,33 @@ public sealed class ProcessingOrchestrator
             return null;
         }
 
+        // DLSS 超分/补帧是「合并后整段视频」级的 NGX/VFX 处理，不经过帧目录：
+        //   · DLSS 超分 → 跳过帧级超分，合并后由 NVEncC NGX VSR 放大
+        //   · DLSS 补帧 → 跳过帧级 RIFE，合并后由 NVEncC NVOF FRUC 插帧
+        st.SrAtFrameLevel = ctx.Options.SuperResolution && !SrCatalog.IsDlss(ctx.SrModel);
+        st.IfAtFrameLevel = ctx.Options.Interpolation && !VfiCatalog.IsDlssModel(ctx.IfModel);
+        st.DlssPending = (ctx.Options.SuperResolution && SrCatalog.IsDlss(ctx.SrModel))
+                      || (ctx.Options.Interpolation && VfiCatalog.IsDlssModel(ctx.IfModel));
+        if (st.DlssPending && ctx.Settings.TurboMode)
+            _logger.Warn("DLSS 超分/补帧为整段视频级处理，本次忽略涡轮模式（按普通流水线执行）");
+        if (st.DlssPending)
+        {
+            if (!ctx.Gpu.SupportsHdr || !ctx.Tools.NvEncExists)
+                _logger.Warn("DLSS 需要 NVIDIA RTX 显卡与 NVEncC；当前环境不满足，处理会在 DLSS 阶段失败");
+            if (!ctx.Options.MergeVideo)
+            {
+                _logger.Error("DLSS 超分/补帧需要勾选「合并视频」才能执行（DLSS 在合并后的视频上整段处理）");
+                return null;
+            }
+        }
+
         // 只勾了拆帧时不产出成品：以前会在几秒内"完成"并弹完成窗，看起来像"跑了 0 秒"。
         if (!ctx.Options.SuperResolution && !ctx.Options.Interpolation && !ctx.Options.MergeVideo)
             _logger.Warn("当前只勾选了「拆帧」：不会执行超分/补帧/合并，也不会产出成品视频；如需成品请勾选「合并视频」。");
 
         // 续跑兜底：未勾选补帧时去重会把重复帧移出 input_frames（只剩保留帧），拆帧的"够不够"要按保留数比；
         // 勾选补帧时重复帧留在原地（超分要对全部源帧跑），input_frames 始终是全量。
-        st.CachedDedupKept = ctx.Settings.DedupEnabled && !ctx.Options.Interpolation ? TryReadDedupKept(st.TempRoot) : 0;
+        st.CachedDedupKept = ctx.Settings.DedupEnabled && !st.IfAtFrameLevel ? TryReadDedupKept(st.TempRoot) : 0;
 
         // BUG-09：NCNN 的 v2/v3 老模型不支持 -n 自定义帧数，仅支持 2 倍补帧
         st.OldNcnnModel = ctx.IfModel.StartsWith("rife-v", StringComparison.OrdinalIgnoreCase)
@@ -248,13 +306,21 @@ public sealed class ProcessingOrchestrator
             else if (ctx.IfMultiplier != 2)
                 _logger.Warn($"模型 {ctx.IfModel} 仅支持 2 倍补帧，本次已按 x2 处理");
         }
+        // FSR 3.1 Frame Generation 原生只有 2x：4x 由两次 2x 串联，3x/5x 不支持
+        var fsrFg = VfiCatalog.IsFsrModel(ctx.IfModel);
+        if (fsrFg)
+        {
+            st.IfRatio = ctx.IfMultiplier == 4 ? 4 : 2;
+            if (ctx.Options.TargetFps > 0 || ctx.IfMultiplier != st.IfRatio)
+                _logger.Warn($"模型 {ctx.IfModel} 仅支持 2x/4x 补帧，本次已按 x{st.IfRatio} 处理");
+        }
         if (st.IfRatio < 1) st.IfRatio = 1;
         st.IfMult = Math.Max(1, (int)Math.Round(st.IfRatio));
         st.TargetFrames = ctx.Options.Interpolation ? (long)Math.Round(st.TotalFrames * st.IfRatio) : st.TotalFrames;
         st.OutFps = ctx.Options.Interpolation
-            ? (ctx.Options.TargetFps > 0 && !st.OldNcnnModel ? ctx.Options.TargetFps : ctx.Video.FrameRate * st.IfMult)
+            ? (ctx.Options.TargetFps > 0 && !st.OldNcnnModel && !fsrFg ? ctx.Options.TargetFps : ctx.Video.FrameRate * st.IfMult)
             : ctx.Video.FrameRate;
-        if (ctx.Options.Interpolation && ctx.Options.TargetFps > 0 && !st.OldNcnnModel)
+        if (ctx.Options.Interpolation && ctx.Options.TargetFps > 0 && !st.OldNcnnModel && !fsrFg)
             _logger.Info($"补帧目标帧率 {ctx.Options.TargetFps:0.##} fps：源 {ctx.Video.FrameRate:0.##} fps → "
                 + $"比例 ≈{st.IfRatio:0.###}×，输出 {st.TargetFrames} 帧（原按倍率 ×{ctx.IfMultiplier} 会是 {ctx.Video.FrameRate * ctx.IfMultiplier:0.##} fps）");
         st.OutWidth = ctx.Video.Width * (ctx.Options.SuperResolution ? ctx.SrScale : 1);
@@ -280,8 +346,85 @@ public sealed class ProcessingOrchestrator
         }
         catch { }
 
-        st.InputDirForIf = ctx.Options.SuperResolution ? st.SrFrames : st.InputFrames;
+        // 倒转流水线：先补帧后超分。只在超分/补帧都走帧级且都勾选时生效；
+        // DLSS 是整段视频级处理，不参与倒转（含 DLSS 时忽略开关，按默认顺序）。
+        st.ReverseOrder = ctx.Settings.ReverseSrIfOrder && ctx.Options.SuperResolution && ctx.Options.Interpolation
+            && st.SrAtFrameLevel && st.IfAtFrameLevel;
+        if (ctx.Settings.ReverseSrIfOrder && !st.ReverseOrder)
+            _logger.Info("倒转流水线：本次超分/补帧含 DLSS 或未同时勾选，按默认顺序执行");
+        st.SrInputDir = st.ReverseOrder ? st.IfFrames : st.InputFrames;
+        st.InputDirForIf = st.ReverseOrder ? st.InputFrames : (st.SrAtFrameLevel ? st.SrFrames : st.InputFrames);
         return st;
+    }
+
+    /// <summary>
+    /// 阶段0 TensorRT 编译：勾选「使用 TensorRT 加速」且补帧走 PyTorch 轨时，
+    /// 在拆帧之前先用 vfi_driver --compile-only 编译模型。
+    /// 缺少 python-torch / torch-tensorrt 或编译失败 → 直接停止本次处理（不回退普通推理）。
+    /// </summary>
+    private async Task<bool> TensorRtCompileStageAsync(PipelineState st, CancellationToken ct)
+    {
+        var ctx = st.Ctx;
+        if (!ctx.Settings.UseTensorRt) return true;
+        // 只有 PyTorch 轨补帧会用到 TensorRT（ncnn-RIFE / DLSS 不适用）
+        if (!ctx.Options.Interpolation || ctx.IfDriverKey.Length == 0 || VfiCatalog.IsDlssModel(ctx.IfModel))
+        {
+            _logger.Info("TensorRT：当前补帧模型不使用 PyTorch 轨，跳过编译");
+            return true;
+        }
+        if (!ctx.Tools.VfiTorchReady)
+        {
+            Fail("TensorRT：缺少 Tools\\python-torch\\python.exe 或 Tools\\FrameInterp\\vfi_driver.py，无法编译");
+            return false;
+        }
+
+        var args = VfiTorchCommandBuilder.BuildCompile(ctx.Tools.VfiDriverScript, ctx.IfDriverKey,
+            ctx.Settings.LowerQualityForVram);
+        _logger.Info($"TensorRT 编译开始（流水线第一步）: {ctx.IfModel}");
+        _logger.Command($"python-torch {args}");
+
+        // 编译期间 Python 可能长时间没有输出，用定时进度推动界面（0→95%，完成后 100%）
+        using var progressCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var progressTask = Task.Run(async () =>
+        {
+            var pct = 0.0;
+            while (!progressCts.IsCancellationRequested)
+            {
+                ProgressChanged?.Invoke(new ProcessProgress
+                {
+                    Stage = ProcessStage.Interpolating,
+                    StageText = "TensorRT 编译中",
+                    Current = (long)Math.Round(pct),
+                    Total = 100,
+                    PercentDisplay = true
+                });
+                pct = Math.Min(95, pct + 1.5);
+                try { await Task.Delay(400, progressCts.Token); } catch { break; }
+            }
+        }, ct);
+
+        var exit = await RunStageWithProgress(ProcessStage.Interpolating, "TensorRT 编译中", 100,
+            ctx.Tools.TorchPythonExe, args, _ => null, null, ct, percentDisplay: true);
+
+        progressCts.Cancel();
+        try { await progressTask; } catch { }
+
+        if (exit != 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            Fail("TensorRT 编译失败，已停止本次处理（不会回退普通推理；请安装 torch-tensorrt 或关闭该选项）");
+            return false;
+        }
+        ProgressChanged?.Invoke(new ProcessProgress
+        {
+            Stage = ProcessStage.Interpolating,
+            StageText = "TensorRT 编译完成",
+            Current = 100,
+            Total = 100,
+            PercentDisplay = true
+        });
+        _logger.Success("TensorRT 编译完成");
+        return true;
     }
 
     /// <summary>阶段2 拆帧：外部帧文件夹优先；否则按「拆帧」开关执行。
@@ -705,7 +848,11 @@ public sealed class ProcessingOrchestrator
         // ============ 块级涡轮流水（CPU 侧按块判决/准备 与 GPU 侧超分/补帧 同时进行） ============
         // 分段涡轮的子流水线里不再套块级涡轮：段已经并行，再嵌套一层只会互相抢资源
         var turboDedupKept = 0;
-        if (ctx.Settings.TurboMode && !st.Segmented)
+        if (ctx.Settings.TurboMode && !st.Segmented && st.ReverseOrder)
+        {
+            _logger.Info("[涡轮] 倒转流水线暂不支持块级涡轮，本次按逐阶段串行执行");
+        }
+        else if (ctx.Settings.TurboMode && !st.Segmented)
         {
             if (TurboSupported(ctx))
             {
@@ -729,7 +876,11 @@ public sealed class ProcessingOrchestrator
         // ============ 阶段1.5：帧去重（高级模式开关） ============
         // 剔除与上一帧重复的画面 → 超分/补帧只算保留帧；合并前按 map 回填，时长与帧率不变。
         st.DedupKept = turboDedupKept; // 0 = 未启用/未生效
-        if (ctx.Settings.DedupEnabled && st.DedupKept == 0)
+        if (ctx.Settings.DedupEnabled && st.ReverseOrder)
+        {
+            _logger.Warn("倒转流水线（先补帧后超分）暂不支持帧去重，本次已跳过帧去重");
+        }
+        else if (ctx.Settings.DedupEnabled && st.DedupKept == 0)
         {
             if (st.Segmented)
             {
@@ -747,8 +898,11 @@ public sealed class ProcessingOrchestrator
         var dedupKept = st.DedupKept;
         // 去重生效后：勾选补帧时超分仍处理全部源帧（去重只省补帧的算力），未勾选补帧时超分只算保留帧；
         // 补帧始终只算保留帧（= 回填前的数量）。
-        st.SrTarget = dedupKept > 0 && !ctx.Options.Interpolation ? dedupKept : totalFrames;
         st.IfTarget = dedupKept > 0 ? (long)dedupKept * ifMult : st.TargetFrames;
+        // 倒转流水线：超分在补帧之后，输入帧数就是补帧的产出帧数
+        st.SrTarget = st.ReverseOrder
+            ? st.IfTarget
+            : (dedupKept > 0 && !st.IfAtFrameLevel ? dedupKept : totalFrames);
     }
 
     // ===================== 涡轮分段（N 条完整流水线并行） =====================
@@ -757,6 +911,8 @@ public sealed class ProcessingOrchestrator
     private static bool CanSegmentTurbo(ProcessingContext ctx, PipelineState st)
     {
         if (!ctx.Settings.TurboMode) return false;
+        // DLSS 是合并后的整段视频级处理，帧目录流水线无事可做，直接走普通路径
+        if (SrCatalog.IsDlss(ctx.SrModel) || VfiCatalog.IsDlssModel(ctx.IfModel)) return false;
         if (Math.Clamp(ctx.Settings.TurboSegments, 1, 5) <= 1) return false;
         if (!ctx.Options.SplitFrames) return false;
         if (!string.IsNullOrEmpty(ctx.ExternalFramesDir) && Directory.Exists(ctx.ExternalFramesDir)) return false;
@@ -811,8 +967,7 @@ public sealed class ProcessingOrchestrator
 
         // 清空上次的分段目录与汇总目录，避免残留帧混进本次结果
         var turboRoot = Path.Combine(main.TempRoot, "turbo").Replace('\\', '/');
-        var targetDir = ctx.Options.Interpolation ? main.IfFrames
-            : ctx.Options.SuperResolution ? main.SrFrames : main.InputFrames;
+        var targetDir = FinalFrameDir(main);
         foreach (var dir in new[] { turboRoot, targetDir })
         {
             try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
@@ -850,6 +1005,8 @@ public sealed class ProcessingOrchestrator
                         IfMultiplier = ctx.IfMultiplier,
                         HdrSaturation = ctx.HdrSaturation,
                         HdrContrast = ctx.HdrContrast,
+                        HdrAiStrength = ctx.HdrAiStrength,
+                        PreferredHardwareEncoder = ctx.PreferredHardwareEncoder,
                         Gpu = ctx.Gpu,
                         Settings = ctx.Settings,
                         Tools = ctx.Tools,
@@ -879,8 +1036,7 @@ public sealed class ProcessingOrchestrator
 
                     if (!await orch.SplitStageAsync(seg, ct)) { errors[index] = "拆帧失败"; return; }
                     await orch.RunTurboAndDedupAsync(seg, ct);
-                    if (!await orch.SuperResStageAsync(seg, ct)) { errors[index] = "超分失败"; return; }
-                    if (!await orch.InterpolationStageAsync(seg, ct)) { errors[index] = "补帧失败"; return; }
+                    if (!await orch.RunFrameStagesAsync(seg, ct)) { errors[index] = "超分/补帧失败"; return; }
 
                     outputs[index] = await orch.CollectSegmentFramesAsync(seg, ct);
                     if (outputs[index] is null) errors[index] = "帧回填失败";
@@ -939,8 +1095,7 @@ public sealed class ProcessingOrchestrator
     /// <summary>把某一段流水线的成品帧收拢到一个目录：开了帧去重就先按索引表回填成完整序列。</summary>
     private async Task<string?> CollectSegmentFramesAsync(PipelineState seg, CancellationToken ct)
     {
-        var framesDir = seg.Ctx.Options.Interpolation ? seg.IfFrames
-            : seg.Ctx.Options.SuperResolution ? seg.SrFrames : seg.InputFrames;
+        var framesDir = FinalFrameDir(seg);
 
         if (seg.DedupKept <= 0) return framesDir;
 
@@ -948,7 +1103,7 @@ public sealed class ProcessingOrchestrator
         var ratio = seg.Ctx.Options.Interpolation ? seg.IfRatio : 1.0;
         var block = seg.Ctx.Options.Interpolation ? seg.IfMult : 1;
         var selfDir = seg.Ctx.Options.Interpolation
-            ? (seg.Ctx.Options.SuperResolution ? seg.SrFrames : seg.InputFrames)
+            ? (seg.ReverseOrder ? seg.InputFrames : (seg.Ctx.Options.SuperResolution ? seg.SrFrames : seg.InputFrames))
             : null;
 
         var ok = await TryExpandDedupFramesAsync(seg.TempRoot, framesDir, expanded, ratio, block, ct, selfDir);
@@ -1018,18 +1173,166 @@ public sealed class ProcessingOrchestrator
         return (idx + frac) / stages.Count;
     }
 
+    /// <summary>阶段3-FSR：逐帧调用 DX12 版 FSR 3.1 工具（任意显卡）。
+    /// 复用超分阶段的断点/清理逻辑，产物直接写入 SrFrames。</summary>
+    private async Task<bool> Fsr3StageAsync(PipelineState st, CancellationToken ct)
+    {
+        var ctx = st.Ctx;
+        var exe = ctx.Tools.Fsr3UpscalerExe;
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+        {
+            Fail($"FSR 3.1 超分工具没有部署（{exe}）");
+            return false;
+        }
+        if (st.Cpu)
+        {
+            Fail("FSR 3.1 需要 DX12 显卡，CPU 模式不可用，请更换超分模型或关闭 CPU 模式");
+            return false;
+        }
+
+        var existingSr = CountFrames(st.SrFrames);
+        if (existingSr >= st.SrTarget)
+        {
+            _logger.Info("当前[超分]已完成 自动跳过此步骤");
+            return true;
+        }
+        if (existingSr > 0)
+        {
+            _logger.Warn("检测到上次超分未完整结束留下的中间文件，已自动清理，本次从超分重新开始");
+            await CleanPartialOutputAsync(st.SrFrames, ProcessStage.SuperRes, "超分中", ct);
+        }
+
+        _logger.Info($"读取{(st.ReverseOrder ? "补帧" : "拆分")}帧: {CountFrames(st.SrInputDir)} 帧（{st.SrInputDir}）");
+        _logger.Info($"读取超分模型: {ctx.SrModel}（倍率 ×{ctx.SrScale}）");
+        _logger.Info($"FSR 3.1 超分开始: {ctx.SrModel} ×{ctx.SrScale}（DX12，任意显卡）");
+        var args = $"--input \"{st.SrInputDir}\" --output \"{st.SrFrames}\" --scale {ctx.SrScale}";
+        _logger.Command($"{Path.GetFileName(exe)} {args}");
+        var exit = await RunStageWithDirectoryPolling(ProcessStage.SuperRes, "超分中",
+            st.ReverseOrder ? st.IfTarget : st.TotalFrames, exe, args, st.SrFrames, ct);
+        if (exit != 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            Fail("FSR 3.1 超分失败");
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>阶段4-FSR：逐帧调用 DX12 版 FSR 3.1 Frame Generation（任意显卡，2 倍）。
+    /// 输入/输出都是帧目录，产物直接写入 IfFrames。</summary>
+    private async Task<bool> Fsr3FgStageAsync(PipelineState st, string inputDir, CancellationToken ct)
+    {
+        var ctx = st.Ctx;
+        var exe = ctx.Tools.Fsr3UpscalerExe;
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+        {
+            Fail($"FSR 3.1 补帧工具没有部署（{exe}）");
+            return false;
+        }
+        if (st.Cpu)
+        {
+            Fail("FSR 3.1 补帧需要 DX12 显卡，CPU 模式不可用，请更换补帧模型或关闭 CPU 模式");
+            return false;
+        }
+
+        var mult = st.IfMult == 4 ? 4 : 2;
+        var exeName = Path.GetFileName(exe);
+        var outFrames = st.IfFrames;
+
+        if (mult == 4)
+        {
+            // FSR3 FG 原生只有 2x：先跑一遍得到 2x 序列，再对 2x 序列跑一遍得到 4x。
+            // 分两段独立执行（而不是让工具内部串），进度才能按中间目录/输出目录的帧数实时前进。
+            var midDir = outFrames + "_2x_tmp";
+            try { if (Directory.Exists(midDir)) Directory.Delete(midDir, true); } catch { }
+
+            var midCount = st.TotalFrames * 2L;
+            var finalCount = st.TotalFrames * 4L;
+            // 4K PNG 实测约 2MB/帧；按 0.35 字节/像素保守估计
+            var bytesPerFrame = (long)((double)st.OutWidth * st.OutHeight * 3 * 0.35);
+            var needBytes = (midCount + finalCount) * bytesPerFrame;
+            try
+            {
+                var drive = new DriveInfo(Path.GetPathRoot(outFrames)!);
+                if (drive.AvailableFreeSpace < (long)(needBytes * 1.15))
+                {
+                    Fail($"FSR 3.1 4x 补帧磁盘空间不足：预计需要约 {needBytes / 1024.0 / 1024 / 1024:0.0} GB"
+                        + $"（含 2x 中间帧），当前可用 {drive.AvailableFreeSpace / 1024.0 / 1024 / 1024:0.0} GB。"
+                        + "请清理磁盘或改用 ×2。");
+                    return false;
+                }
+                _logger.Info($"FSR 3.1 ×4 预计额外占用约 {needBytes / 1024.0 / 1024 / 1024:0.0} GB（2x 中间帧 + 4x 输出）");
+            }
+            catch { }
+
+            _logger.Info($"FSR 3.1 补帧 ×4 第 1/2 遍：生成 2x 中间序列（{midCount} 帧）");
+            var args1 = $"--fg --input \"{inputDir}\" --output \"{midDir}\" --multiplier 2";
+            _logger.Command($"{exeName} {args1}");
+            var exit1 = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中（4x 第 1 遍）",
+                midCount, exe, args1, midDir, ct);
+            if (exit1 != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                Fail("FSR 3.1 补帧（4x 第 1 遍）失败");
+                return false;
+            }
+
+            _logger.Info($"FSR 3.1 补帧 ×4 第 2/2 遍：生成 4x 序列（{finalCount} 帧）");
+            var args2 = $"--fg --input \"{midDir}\" --output \"{outFrames}\" --multiplier 2";
+            _logger.Command($"{exeName} {args2}");
+            var exit2 = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中（4x 第 2 遍）",
+                finalCount, exe, args2, outFrames, ct);
+            try { Directory.Delete(midDir, true); } catch { }
+            if (exit2 != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                Fail("FSR 3.1 补帧（4x 第 2 遍）失败");
+                return false;
+            }
+        }
+        else
+        {
+            _logger.Info($"FSR 3.1 补帧开始: {ctx.IfModel} ×2（DX12，任意显卡）");
+            var args = $"--fg --input \"{inputDir}\" --output \"{outFrames}\" --multiplier 2";
+            _logger.Command($"{exeName} {args}");
+            var exit = await RunStageWithDirectoryPolling(ProcessStage.Interpolating, "补帧中",
+                st.IfTarget, exe, args, outFrames, ct);
+            if (exit != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                Fail("FSR 3.1 补帧失败");
+                return false;
+            }
+        }
+
+        _logger.Success($"补帧完成: {CountFrames(outFrames)} 帧");
+        return true;
+    }
+
     /// <summary>阶段3 超分：读取拆分帧 → 模型 → 倍率 → 构建启动代码 → 超分中。
     /// CPU 模式下模型不支持 CPU 时询问用户（改用 GPU / 更换模型）。</summary>
     private async Task<bool> SuperResStageAsync(PipelineState st, CancellationToken ct)
     {
         var ctx = st.Ctx;
-        var inputFrames = st.InputFrames;
+        var inputFrames = st.ReverseOrder ? st.IfFrames : st.InputFrames;
         var srFrames = st.SrFrames;
-        var totalFrames = st.TotalFrames;
+        // 倒转流水线时超分输入是补帧产物，进度总量按补帧目标帧数算
+        var totalFrames = st.ReverseOrder ? st.IfTarget : st.TotalFrames;
         var cpu = st.Cpu;
         var srTarget = st.SrTarget;
 
         if (!ctx.Options.SuperResolution) return true;
+
+        // DLSS 超分不跑逐帧 ncnn：合并后由 NVEncC 的 NGX VSR 整段放大（见 DlssStageAsync）
+        if (SrCatalog.IsDlss(ctx.SrModel))
+        {
+            _logger.Info("DLSS 超分：跳过逐帧超分阶段，合并后由 NVEncC NGX VSR 整段放大");
+            return true;
+        }
+
+        // FSR 3.1 超分：逐帧调用 DX12 工具（任意显卡），不走 ncnn
+        if (SrCatalog.IsFsr(ctx.SrModel))
+            return await Fsr3StageAsync(st, ct);
 
         var existingSr = CountFrames(srFrames);
         if (existingSr >= srTarget)
@@ -1152,6 +1455,13 @@ public sealed class ProcessingOrchestrator
 
         if (!ctx.Options.Interpolation) return true;
 
+        // DLSS 补帧不跑逐帧 RIFE：合并后由 NVEncC 的 NVOF FRUC 整段补帧（见 DlssStageAsync）
+        if (VfiCatalog.IsDlssModel(ctx.IfModel))
+        {
+            _logger.Info("DLSS 补帧：跳过逐帧补帧阶段，合并后由 NVEncC NVOF FRUC 整段补帧");
+            return true;
+        }
+
         var existingIf = CountFrames(ifFrames);
         if (existingIf >= ifTarget)
         {
@@ -1167,13 +1477,15 @@ public sealed class ProcessingOrchestrator
             await CleanPartialOutputAsync(ifFrames, ProcessStage.Interpolating, "补帧中", ct);
         }
 
-        // 读取超分帧
-        _logger.Info($"读取超分帧: {CountFrames(inputFrames)} 帧");
+        // 读取补帧输入帧（正常=超分产物；倒转流水线=拆分帧）
+        _logger.Info($"读取{(st.ReverseOrder ? "拆分" : "超分")}帧: {CountFrames(st.ReverseOrder ? inputFrames : srFrames)} 帧");
 
-        // 去重生效（勾选补帧）时：超分产物是全部源帧，补帧只能喂"保留帧"子集
+        // 去重生效（勾选补帧）时：超分产物是全部源帧，补帧只能喂"保留帧"子集。
+        // 倒转流水线时补帧在超分之前，输入直接取拆分帧。
         if (dedupKept > 0)
         {
-            var srcForIf = ctx.Options.SuperResolution ? srFrames : inputFrames;
+            var srcForIf = st.ReverseOrder ? inputFrames
+                : (ctx.Options.SuperResolution ? srFrames : inputFrames);
             var keptDir = await EnsureKeptSubsetAsync(tempRoot, srcForIf,
                 Path.Combine(tempRoot, "if_input_kept"), ct);
             if (keptDir is null)
@@ -1184,6 +1496,10 @@ public sealed class ProcessingOrchestrator
             st.InputDirForIf = keptDir;
         }
         var inputDirForIf = st.InputDirForIf;
+
+        // FSR 3.1 补帧：逐帧 DX12 工具（代理交换链），任意显卡
+        if (VfiCatalog.IsFsrModel(ctx.IfModel))
+            return await Fsr3FgStageAsync(st, inputDirForIf, ct);
 
         // ===== 补帧：rife-ncnn-vulkan（ncnn + Vulkan）或 PyTorch 轨 =====
         var safe = ctx.Settings.UseSafeFrameRate;
@@ -1204,7 +1520,8 @@ public sealed class ProcessingOrchestrator
                 _logger.Info("PyTorch 轨补帧：安全帧率无额外作用（该轨出错即停，不做降级重试）；场景切换检测默认关闭以免运动中插物理帧");
             args = VfiTorchCommandBuilder.Build(ctx.Tools.VfiDriverScript, ctx.IfDriverKey, inputDirForIf, ifFrames,
                 ifTarget, VfiTorchCommandBuilder.ScaleFor(ctx.Video.Width), sceneDetect: false,
-                threads: Math.Clamp(ctx.Settings.ThreadCount, 1, 32), fp16: ctx.Settings.LowerQualityForVram);
+                threads: Math.Clamp(ctx.Settings.ThreadCount, 1, 32), fp16: ctx.Settings.LowerQualityForVram,
+                tensorrt: ctx.Settings.UseTensorRt);
             _logger.Command($"python-torch {args}");
         }
         else
@@ -1368,17 +1685,17 @@ public sealed class ProcessingOrchestrator
         // ============ 阶段6.1：合并视频 ============
         if (ctx.Options.MergeVideo)
         {
-            var framesForMerge = ctx.Options.Interpolation ? ifFrames : (ctx.Options.SuperResolution ? srFrames : inputFrames);
+            var framesForMerge = FinalFrameDir(st);
 
             // 帧去重回填：把保留帧按索引表展开成与原始帧数一致的完整序列，时长/帧率/音频保持不变。
             // 回填失败绝不静默继续：那样 FFmpeg 会拿"去重后的少帧序列"去合并，成品直接变短。
             if (dedupKept > 0)
             {
                 var expandedDir = Path.Combine(tempRoot, "expanded_frames").Replace('\\', '/');
-                var expandRatio = ctx.Options.Interpolation ? ifRatio : 1.0;
-                var expandBlock = ctx.Options.Interpolation ? ifMult : 1;
-                var selfFramesDir = ctx.Options.Interpolation
-                    ? (ctx.Options.SuperResolution ? srFrames : inputFrames)
+                var expandRatio = st.IfAtFrameLevel ? ifRatio : 1.0;
+                var expandBlock = st.IfAtFrameLevel ? ifMult : 1;
+                var selfFramesDir = st.IfAtFrameLevel
+                    ? (st.SrAtFrameLevel ? srFrames : inputFrames)
                     : null;
                 if (!await TryExpandDedupFramesAsync(tempRoot, framesForMerge, expandedDir, expandRatio, expandBlock, ct, selfFramesDir))
                 {
@@ -1390,13 +1707,14 @@ public sealed class ProcessingOrchestrator
             }
 
             // 转场保护：剪切点处不插值（用上一帧复制），消除跨镜头混合鬼影；帧数/时长不变
-            if (ctx.Options.Interpolation && ctx.Settings.SceneGuardEnabled && st.SceneCuts.Count > 0)
+            if (st.IfAtFrameLevel && ctx.Settings.SceneGuardEnabled && st.SceneCuts.Count > 0)
                 framesForMerge = await ApplySceneGuardAsync(ctx, st, framesForMerge, dedupKept > 0, ct);
 
             st.ExpectedFrames = ctx.Options.Interpolation ? targetFrames : totalFrames;
 
-            var fpsForMerge = ctx.Options.Interpolation ? outFps : ctx.Video.FrameRate;
-            var total = ctx.Options.Interpolation ? targetFrames : totalFrames;
+            // DLSS 补帧：帧级合并仍按源帧率输出，补帧在合并后的 DLSS 阶段完成
+            var fpsForMerge = st.IfAtFrameLevel ? outFps : ctx.Video.FrameRate;
+            var total = st.IfAtFrameLevel ? targetFrames : totalFrames;
             // 勾选「使FFmpeg尝试使用GPU加速」→ 自动挑硬件编码器（N 卡 NVENC / A 卡 AMF / Intel QSV），失败回退 CPU libx265
             var cpuArgs = CpuEncodeArgs(ctx.Settings.EncodePreset, ctx.Settings.Crf);
             var tier = FfmpegTier.New;   // 每个阶段都先试新版，崩了再逐级降
@@ -1407,7 +1725,7 @@ public sealed class ProcessingOrchestrator
             void ResolveEncoder()
             {
                 wantHwEnc = ctx.Settings.UseGpuAcceleration && !ctx.Settings.UseCpuProcessing && TierAllowsGpu(tier);
-                hwEnc = wantHwEnc ? DetectHardwareEncoder(TierExe(ctx, tier), ctx.Gpu) : null;
+                hwEnc = wantHwEnc ? DetectHardwareEncoder(TierExe(ctx, tier), ctx.Gpu, ctx.PreferredHardwareEncoder) : null;
                 hwArgs = hwEnc is null ? null : HwEncodeArgs(hwEnc, ctx.Settings.HwQualityMode, ctx.Settings.HwQuality);
             }
             ResolveEncoder();
@@ -1452,9 +1770,15 @@ public sealed class ProcessingOrchestrator
         }
 
         // ============ 阶段6.2：SDR→HDR 转换（仅开启 HDR 时，先渲染 HDR 再合并音频） ============
-        // 合并阶段已经把原视频内嵌字幕映射进来了：HDR 这一步（NVEncC / AI 重建）必须显式声明带字幕，
+        // 合并阶段已经把原视频内嵌字幕映射进来了：DLSS / HDR 都必须显式声明带字幕，
         // 否则会在这一步被丢掉（曾导致"勾了保留内嵌字幕但成品没有字幕"）
         var keepSubtitles = SubtitleSource(ctx) is not null;
+
+        // ============ 阶段6.1.5：DLSS 增强（NGX VSR 整段超分 / NVOF FRUC 整段补帧） ============
+        var dlssResult = await DlssStageAsync(st, currentVideo, keepSubtitles, ct);
+        if (dlssResult is null) return false;
+        currentVideo = dlssResult;
+
         var hdrDone = false;
         if (ctx.Options.SdrToHdr)
         {
@@ -1621,6 +1945,69 @@ public sealed class ProcessingOrchestrator
         st.CurrentVideo = currentVideo;
         st.HdrDone = hdrDone;
         return true;
+    }
+
+    /// <summary>
+    /// 阶段6.1.5 DLSS 增强：合并后由 NVEncC 整段执行 NGX VSR 超分 / NVOF FRUC 补帧。
+    /// 与帧级 ncnn/RIFE 阶段互斥（选中 DLSS 模型时帧级阶段已跳过）。
+    /// 返回处理后的视频路径；null = 失败（已调用 Fail 写报告）。
+    /// </summary>
+    private async Task<string?> DlssStageAsync(PipelineState st, string inputVideo,
+        bool copySubtitles, CancellationToken ct)
+    {
+        var ctx = st.Ctx;
+        var wantSr = ctx.Options.SuperResolution && SrCatalog.IsDlss(ctx.SrModel);
+        var wantFi = ctx.Options.Interpolation && VfiCatalog.IsDlssModel(ctx.IfModel);
+        if (!wantSr && !wantFi) return inputVideo;
+
+        // UI 预览期间不再提前拦截非 RTX 显卡：仍执行 NVEncC 命令，失败时记录真实原因（如 CUDA not available）
+        if (!ctx.Gpu.SupportsHdr)
+            _logger.Warn("当前显卡不是 NVIDIA RTX：DLSS 依赖 NGX/CUDA，本次 NVEncC 很可能失败，日志会记录真实错误");
+        if (!ctx.Tools.NvEncExists)
+        {
+            Fail($"DLSS 需要 NVEncC（找不到 {ctx.Tools.NvEncExe}）");
+            return null;
+        }
+        if (ctx.Settings.UseCpuProcessing)
+            _logger.Warn("DLSS 由 NVEncC 的 GPU 滤镜完成，CPU 处理模式对该步骤不生效");
+
+        var dlssVideo = Path.Combine(st.TempRoot, "dlss_video.mkv").Replace('\\', '/');
+        var targetText = wantSr
+            ? $"目标 {st.OutWidth}x{st.OutHeight}" + (wantFi ? $"，目标 {st.OutFps:0.##}fps" : "")
+            : $"目标 {st.OutFps:0.##}fps";
+        var args = NvEncCommandBuilder.BuildDlss(inputVideo, dlssVideo,
+            wantSr ? st.OutWidth : 0, wantSr ? st.OutHeight : 0,
+            wantFi ? st.OutFps : 0, copySubtitles,
+            vsrQuality: SrCatalog.DlssQuality(ctx.SrModel));
+        var label = wantSr && wantFi ? "超分+补帧中" : wantSr ? "超分中" : "补帧中";
+        _logger.Info($"{label}: {targetText}");
+        _logger.Command($"NVEncC64 {args}");
+
+        var total = wantFi ? st.TargetFrames : st.TotalFrames;
+        var exit = await RunStageWithProgress(ProcessStage.SuperRes, label, total,
+            ctx.Tools.NvEncExe, args, ParseNvencProgress, null, ct, percentDisplay: true);
+        if (exit != 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            Fail("DLSS 处理失败（NVEncC NGX VSR / NVOF FRUC）");
+            return null;
+        }
+
+        // FRUC 的实际输出帧数由光流决定，可能与理论值差 1~2 帧：以实测为准，避免视频审查误判
+        if (wantFi)
+        {
+            try
+            {
+                var actual = await Task.Run(
+                    () => ProbeVideoFrameCount(ctx.Tools.FFprobeExe, dlssVideo, st.TargetFrames, _ => { }, ct), ct);
+                if (actual is > 0) st.ExpectedFrames = actual.Value;
+            }
+            catch { /* 探测失败时保留理论值，由视频审查记录差异 */ }
+        }
+
+        _logger.Success(wantSr && wantFi ? "DLSS 超分+补帧完成"
+            : wantSr ? "DLSS 超分完成" : "DLSS 补帧完成");
+        return dlssVideo;
     }
 
     /// <summary>阶段7 视频审查：对比产出视频帧数与补帧/超分帧目录的期望帧数。
@@ -2700,11 +3087,13 @@ public sealed class ProcessingOrchestrator
         try
         {
             var kept = CountFrames(inputFrames);
+            // DLSS 补帧是合并后的整段视频处理，帧目录不参与补帧 → 去重按「未勾选补帧」处理（把重复帧移出）
+            var frameLevelIf = ctx.Options.Interpolation && !VfiCatalog.IsDlssModel(ctx.IfModel);
 
             // 续跑：map 已存在且与实际帧数对得上 → 直接复用，不重复分析。
             // 勾选补帧时重复帧留在 input_frames 里（比全量），未勾选时已被移出（比保留数）。
             var cached = TryReadDedupKept(tempRoot);
-            if (cached > 0 && (ctx.Options.Interpolation ? kept == totalFrames : cached == kept))
+            if (cached > 0 && (frameLevelIf ? kept == totalFrames : cached == kept))
             {
                 _logger.Info($"帧去重：复用已有结果（保留 {cached} / {totalFrames} 帧）");
                 return cached;
@@ -2724,7 +3113,7 @@ public sealed class ProcessingOrchestrator
             var opt = FrameDedupService.Options.FromMode(ctx.Settings.DedupMode);
             // 勾选补帧时：超分对全部源帧跑，去重只省补帧的算力 —— 重复帧必须留在 input_frames 里供超分使用。
             // 未勾选补帧时：去重省的是超分，把重复帧移出 input_frames（保留在 removed 目录，便于排查/回退）。
-            var dedupOnlyForIf = ctx.Options.Interpolation;
+            var dedupOnlyForIf = frameLevelIf;
             var removedDir = Path.Combine(tempRoot, "input_frames_dedup_removed");
             if (!dedupOnlyForIf) Directory.CreateDirectory(removedDir);
 
@@ -2769,7 +3158,7 @@ public sealed class ProcessingOrchestrator
             // 判决会把除首帧外全判成重复，保留帧只剩 1 张；RIFE 拿到 1 张图会直接
             // 访问越界崩溃（exit=-1073741819），整条流水线跟着失败。
             // 这里强制至少保留 2 帧（只在"去重仅服务补帧"时改判，画面不变时多补一帧不影响观感）。
-            if (dedupOnlyForIf && ctx.Options.Interpolation && decisions.Count >= 2)
+            if (dedupOnlyForIf && frameLevelIf && decisions.Count >= 2)
             {
                 var keptCount = decisions.Count(d => !d.Duplicate);
                 for (var i = 0; i < decisions.Count && keptCount < 2; i++)
@@ -3035,7 +3424,9 @@ public sealed class ProcessingOrchestrator
     /// <summary>涡轮模式适用性判定：需要勾选超分或补帧（纯粹有外部工具可并行）。
     /// 帧去重已支持（按块流式判决，判决与 GPU 侧重叠）。</summary>
     private static bool TurboSupported(ProcessingContext ctx)
-        => ctx.Options.SuperResolution || ctx.Options.Interpolation;
+        => (ctx.Options.SuperResolution || ctx.Options.Interpolation)
+           && !SrCatalog.IsDlss(ctx.SrModel)
+           && !VfiCatalog.IsDlssModel(ctx.IfModel);
 
     /// <summary>待 GPU 处理的块：块内帧清单 + 各阶段输出的全局起始编号（块内连续编号需要整体平移）。
     /// Frames = 该块送超分的全部源帧；KeptOffsets = 去重后保留帧在 Frames 里的
@@ -3798,7 +4189,8 @@ public sealed class ProcessingOrchestrator
                 // 之前这里误把「安全帧率」当 sceneDetect 传进来，既开了不该开的切镜检测，又漏了 --fp16。
                 ? VfiTorchCommandBuilder.Build(ctx.Tools.VfiDriverScript, ctx.IfDriverKey, ifInput, ifOut, toolCount,
                     VfiTorchCommandBuilder.ScaleFor(ctx.Video.Width), sceneDetect: false,
-                    threads: Math.Clamp(ctx.Settings.ThreadCount, 1, 32), fp16: ctx.Settings.LowerQualityForVram)
+                    threads: Math.Clamp(ctx.Settings.ThreadCount, 1, 32), fp16: ctx.Settings.LowerQualityForVram,
+                    tensorrt: ctx.Settings.UseTensorRt)
                 : RifeCommandBuilder.Build(ifInput, ifOut, ctx.IfModel, ifMult, toolCount, jThreads,
                     ctx.Settings.LowerQualityForVram, useCpu: cpu,
                     gpuIndex: Math.Clamp(ctx.Settings.PipelineGpuIndex, 0, 8));
@@ -4048,16 +4440,12 @@ public sealed class ProcessingOrchestrator
             + $"source={src}->48000Hz; output=pcm_s24le 48kHz stereo]";
     }
 
-    private static string? _detectedHwEncoder;
-
-    /// <summary>探测 FFmpeg 可用的 GPU 硬件编码器（NVENC → AMF → QSV，覆盖 NVIDIA/AMD/Intel），返回编码器名。
-    /// 编码器由显卡自动决定（N 卡 NVENC / A 卡 AMF / Intel QSV），界面不再提供手动选择。
-    /// 探测结果静态缓存，仅首次运行 ffmpeg -encoders 查询一次；探测不到返回 null（调用方回退 CPU）。
-    /// 注意：编码器"编译进 FFmpeg"不代表硬件可用，实际失败时上层会自动回退 CPU 重试。</summary>
-    private static string? DetectHardwareEncoder(string ffmpegExe, GpuInfo gpu)
+    /// <summary>按本次选择及当前 FFmpeg 档位探测；编译支持不代表硬件可用，实际编码失败仍走原有降档。</summary>
+    private static string? DetectHardwareEncoder(string ffmpegExe, GpuInfo gpu, string preferred)
     {
-        if (_detectedHwEncoder is not null)
-            return string.IsNullOrEmpty(_detectedHwEncoder) ? null : _detectedHwEncoder;
+        var name = HwEncoderCandidates.Contains(preferred) ? preferred
+            : gpu.IsNvidia ? "hevc_nvenc" : gpu.IsAmd ? "hevc_amf" : gpu.IsIntel ? "hevc_qsv" : null;
+        if (name is null) return null;
         try
         {
             using var p = new System.Diagnostics.Process
@@ -4075,19 +4463,9 @@ public sealed class ProcessingOrchestrator
             p.Start();
             var text = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
             p.WaitForExit(5000);
-            foreach (var name in HwEncoderCandidates)
-            {
-                // 非 NVIDIA 显卡直接跳过 NVENC（否则每次合并都会白尝试失败再回退）
-                if (!gpu.IsNvidia && name.StartsWith("hevc_nvenc", StringComparison.OrdinalIgnoreCase)) continue;
-                if (text.Contains(name, StringComparison.OrdinalIgnoreCase))
-                {
-                    _detectedHwEncoder = name;
-                    return name;
-                }
-            }
+            if (text.Contains(name, StringComparison.OrdinalIgnoreCase)) return name;
         }
         catch { }
-        _detectedHwEncoder = "";
         return null;
     }
 

@@ -1,0 +1,22 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Easy4K.Imagination.Views.IntroPage">
+
+  <Grid Margin="16,0,16,16" RowDefinitions="Auto,*" RowSpacing="12">
+    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="0,8,0,0">
+      <Button x:Name="PlayButton" Content="▶  播放入场" Classes="glass" Click="OnPlay" />
+      <TextBlock VerticalAlignment="Center" FontSize="12" Opacity="0.6"
+                 Text="开场页（迁移版）：以 Avalonia 动画复刻 Logo 淡入 + 缩放的入场效果；原版 WelcomeHero 的粒子/震屏动画依赖 WinUI 合成层，不再迁移。" />
+    </StackPanel>
+
+    <Border Grid.Row="1" Classes="card">
+      <Grid>
+        <Image x:Name="HeroLogo" Width="420" Stretch="Uniform" Opacity="0"
+               HorizontalAlignment="Center" VerticalAlignment="Center"
+               Source="avares://Easy4K.Imagination/Assets/AboutLogo_white.png" />
+        <TextBlock HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,24"
+                   FontSize="12" Opacity="0.55" Text="Easy4K 3 · Imagination" />
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

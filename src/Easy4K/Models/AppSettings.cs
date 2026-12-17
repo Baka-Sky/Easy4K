@@ -3,6 +3,7 @@ namespace Easy4K.Models;
 /// <summary>持久化到 appsettings.json 的用户配置（运行时也可改）</summary>
 public sealed class AppSettings
 {
+    public bool TestModeEnabled { get; set; }
     public string ToolsRoot { get; set; } = "Tools";
     public string TempRoot { get; set; } = "Temp";
     public string OutputRoot { get; set; } = "Output";
@@ -38,6 +39,8 @@ public sealed class AppSettings
     public bool RetryUhdOnCrash { get; set; }
     /// <summary>使 FFmpeg 尝试使用 GPU 加速（拆帧解码 -hwaccel / 合并帧 GPU 编码器优先，失败自动回退 CPU）</summary>
     public bool UseGpuAcceleration { get; set; } = true;
+    /// <summary>使用 TensorRT 加速 PyTorch 轨补帧（vfi_driver 用 torch-tensorrt 编译模型；仅 NVIDIA，首次编译较慢）</summary>
+    public bool UseTensorRt { get; set; }
     /// <summary>使用 CPU 处理所有模型（超分/补帧 NCNN -g -1），速度慢，仅在 GPU 不可用/不稳定时使用</summary>
     public bool UseCpuProcessing { get; set; }
 
@@ -63,6 +66,9 @@ public sealed class AppSettings
 
     /// <summary>硬件编码质量模式："" = 用默认档 / "cq" = 恒定质量（NVENC -cq、AMF -qp_i/-qp_p、QSV -global_quality）/ "qp" = 固定量化参数（NVENC -rc constqp -qp、AMF cqp、QSV -q）。两者互斥。</summary>
     public string HwQualityMode { get; set; } = "";
+
+    /// <summary>合并帧时的 FFmpeg HEVC 编码器；空 = 按厂商，手动选择仅在开发/测试模式生效。</summary>
+    public string PreferredHardwareEncoder { get; set; } = "";
 
     /// <summary>硬件编码的 CQ / QP 取值 0~51：越小画质越好、码率越高（默认 18）</summary>
     public int HwQuality { get; set; } = 18;
@@ -128,6 +134,20 @@ public sealed class AppSettings
     public bool AudioSrEnabled { get; set; }
     /// <summary>精度档：fp16 = 低精度性能模式（仅 GPU）；fp32 = 高精度完美模式（CPU/GPU 均可）</summary>
     public string AudioSrPrecision { get; set; } = "fp16";
+
+    // ===================== 单文件超分（主页「单文件」卡片） =====================
+    /// <summary>单文件种类：0 图片 / 1 音频 / 2 视频音频超分 / 3 视频 HDR</summary>
+    public int SfKindIndex { get; set; }
+    /// <summary>单文件图片超分倍率（2/3/4）</summary>
+    public int SfImageScale { get; set; } = 2;
+    /// <summary>单文件图片超分模型名（如 realesr-animevideov3-x2）</summary>
+    public string SfImageModel { get; set; } = "";
+    /// <summary>单文件音频超分精度：fp16 = 低精度性能模式 / fp32 = 高精度完美模式</summary>
+    public string SfAudioPrecision { get; set; } = "fp16";
+
+    /// <summary>倒转超分/补帧流水线：默认先超分后补帧；开启后先补帧后超分。
+    /// 仅在超分与补帧都走帧级处理（非 DLSS）且同时勾选时生效。</summary>
+    public bool ReverseSrIfOrder { get; set; }
 
     // ===================== 涡轮模式 =====================
     /// <summary>涡轮模式：帧序列按块切分，超分与补帧两条 GPU 流水经有界队列同时推进（CPU 侧负责准备块输入）。

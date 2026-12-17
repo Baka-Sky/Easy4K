@@ -97,14 +97,23 @@ public partial class MainViewModel : ObservableObject
         _srScale = app.DefaultSrScale;
         _ifMultiplier = app.DefaultIfMultiplier;
         _targetFps = app.TargetFps;
-        _srModel = app.DefaultSrModel;
-        _ifModel = app.DefaultIfModel;
+        // 旧配置可能存着中文模型名（如「DLSS 5 超分」），统一迁移到新的英文名
+        _srModel = SrCatalog.NormalizeName(app.DefaultSrModel);
+        _ifModel = VfiCatalog.NormalizeName(app.DefaultIfModel);
+        if (!App.IsDeveloperOrTestMode)
+        {
+            if (SrCatalog.IsDlss(_srModel)) _srModel = app.DefaultSrModel = "";
+            if (VfiCatalog.IsDlssModel(_ifModel))
+                _ifModel = app.DefaultIfModel = app.UseTensorRt ? "" : GetIfModels().FirstOrDefault() ?? "";
+        }
         _useSafeFrameRate = app.UseSafeFrameRate;
         _retryUhdOnCrash = app.RetryUhdOnCrash;
         _lowerQualityForVram = app.LowerQualityForVram;
         _useGpuAcceleration = app.UseGpuAcceleration;
+        _useTensorRt = app.UseTensorRt;
         _useCpuProcessing = app.UseCpuProcessing;
         _sceneGuardEnabled = app.SceneGuardEnabled;
+        _reverseSrIfOrder = app.ReverseSrIfOrder;
         _noReport = !app.ReportEnabled;
         _reportAutoOpen = app.ReportAutoOpen;
         _skipStartupSelfTest = !app.StartupSelfTest;
@@ -136,16 +145,26 @@ public partial class MainViewModel : ObservableObject
         // 界面缩放档位：直接写字段（不触发 setter），窗口创建后再由 MainWindow 读取应用
         _uiZoomIndex = IndexForZoom(app.UiZoom);
 
+        // 显卡信息先就绪：下面刷新模型列表要用到 DLSS 可用性（NVIDIA RTX / --force-dlss）
+        _gpu = _env.Gpu;
+
         // 「算法」下拉框要对齐到配置里保存的模型，否则启动后算法显示 Real-ESRGAN、模型却是别的引擎的
         _srEngineIndex = SrCatalog.FamilyIndexOf(_srModel);
+        // 开启 TensorRT 且还没选超分模型：算法也不预选（与补帧一致）
+        if (_useTensorRt && string.IsNullOrEmpty(_srModel)) _srEngineIndex = -1;
         // 保存的倍率可能不被这个算法支持（如 RealSR 只有 4x）→ 先夹到合法档位再建列表
         var initScales = SupportedSrScales();
         if (initScales.Count > 0 && !initScales.Contains(_srScale))
             _srScale = initScales.OrderBy(x => Math.Abs(x - _srScale)).First();
+        // 单文件卡片：恢复上次的种类 / 图片倍率与模型 / 音频精度
+        _sfKindIndex = Math.Clamp(app.SfKindIndex, 0, 3);
+        _sfImageScale = Math.Clamp(app.SfImageScale, 2, 4);
+        _sfImageModel = SrCatalog.NormalizeName(app.SfImageModel);
+        _sfAudioPrecision = string.Equals(app.SfAudioPrecision, "fp32", StringComparison.OrdinalIgnoreCase) ? "fp32" : "fp16";
+
         RefreshSrModels();
         RefreshSfImageModels();
 
-        _gpu = _env.Gpu;
         // HDR 可用：NVIDIA RTX 走 NVEncC 的 NGX TrueHDR；其它显卡有 AI 模型时走 HDRTVNet++ 重建
         _isHdrEnabled = (_gpu.SupportsHdr && Tools.NvEncExists) || Tools.HdrAiExists;
         if (!_isHdrEnabled)
@@ -215,6 +234,12 @@ public partial class MainViewModel : ObservableObject
         _turboMode = _app.TurboMode;
         _turboBlockFrames = Math.Clamp(_app.TurboBlockFrames, 32, 4000);
         _turboSegments = Math.Clamp(_app.TurboSegments, 1, 5);
+        // DLSS 是合并后的整段视频级处理，涡轮无法并行：配置里残留的组合启动即关闭
+        if (_turboMode && (SrCatalog.IsDlss(_srModel) || VfiCatalog.IsDlssModel(_ifModel)))
+        {
+            _turboMode = false;
+            _app.TurboMode = false;
+        }
         // 涡轮模式下线程固定 1:1:1（记住用户原本的四段线程数，关闭涡轮时恢复）
         _srDecBeforeTurbo = _srDecodeThreads;
         _srEncBeforeTurbo = _srEncodeThreads;
@@ -338,6 +363,21 @@ public partial class MainViewModel : ObservableObject
     /// <summary>超分算法名称（UI「算法」下拉框用）</summary>
     public IReadOnlyList<string> SrEngines => SrCatalog.FamilyLabels;
 
+    /// <summary>开启 TensorRT 时禁用超分（TensorRT 只加速 PyTorch 轨补帧）</summary>
+    public bool SrEnabledByTensorRt => !UseTensorRt;
+
+    /// <summary>开启 TensorRT 时超分设置面板整体变灰（配合 SrEnabledByTensorRt 禁用交互）</summary>
+    public double SrPanelOpacity => UseTensorRt ? 0.45 : 1.0;
+
+    /// <summary>当前超分或补帧是否选了 DLSS（DLSS 是合并后的整段视频级处理，无法按帧并行涡轮）</summary>
+    public bool DlssSelected => SrCatalog.IsDlss(SrModel) || VfiCatalog.IsDlssModel(IfModel);
+
+    /// <summary>涡轮模式是否可用：开启 TensorRT 或选了 DLSS 时关闭并禁用</summary>
+    public bool TurboEnabled => !UseTensorRt && !DlssSelected;
+
+    /// <summary>涡轮卡片整体变灰（不可用时变灰并禁用交互）</summary>
+    public double TurboPanelOpacity => TurboEnabled ? 1.0 : 0.45;
+
     /// <summary>当前算法的整体说明（面板右下角兜底文案）</summary>
     public string SrFamilyScene => SrCatalog.At(SrEngineIndex)?.Scene ?? "";
 
@@ -404,12 +444,13 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(FinalOutputName))]
     private int _ifMultiplier = 2;
 
-    /// <summary>补帧倍率是否锁定（v2/v3 老模型仅支持 x2 时禁用倍率下拉框）</summary>
+    /// <summary>补帧倍率是否锁定（v2/v3 老模型与 FSR 3.1 仅支持 ×2 时禁用倍率下拉框）</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IfMultiplierEnabled))]
     [NotifyPropertyChangedFor(nameof(TargetFpsEnabled))]
     [NotifyPropertyChangedFor(nameof(TargetFpsActive))]
     [NotifyPropertyChangedFor(nameof(TargetFpsText))]
+    [NotifyPropertyChangedFor(nameof(TargetFpsRowVis))]
     [NotifyPropertyChangedFor(nameof(FinalOutputName))]
     private bool _ifMultiplierLocked;
 
@@ -422,11 +463,23 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(FinalOutputName))]
     private double _targetFps;
 
-    /// <summary>目标帧率是否生效（填了正数且模型支持自定义帧数）</summary>
-    public bool TargetFpsActive => TargetFps > 0 && !IfMultiplierLocked;
+    /// <summary>目标帧率是否生效（FSR 3.1 只按 ×2/×4 倍率补帧，填了目标帧率也不生效）</summary>
+    public bool TargetFpsActive => TargetFps > 0 && !IfMultiplierLocked && !IsFsrIfModel;
 
-    /// <summary>目标帧率输入框是否可用（v2/v3 老模型不支持自定义帧数，禁用）</summary>
-    public bool TargetFpsEnabled => !IfMultiplierLocked;
+    /// <summary>目标帧率输入框是否可用（v2/v3 老模型与 FSR 3.1 不支持自定义帧率，禁用）</summary>
+    public bool TargetFpsEnabled => !IfMultiplierLocked && !IsFsrIfModel;
+
+    /// <summary>当前补帧模型是否是 FSR 3.1（只支持 ×2/×4）</summary>
+    public bool IsFsrIfModel => VfiCatalog.IsFsrModel(IfModel);
+
+    /// <summary>倍率下拉选项：FSR 3.1 只有 ×2/×4，其他模型 ×2/×3/×4/×5</summary>
+    public IReadOnlyList<int> IfMultiplierOptions => IsFsrIfModel ? new[] { 2, 4 } : new[] { 2, 3, 4, 5 };
+
+    /// <summary>「目标帧率」输入行是否显示：未选模型、v2/v3 老模型与 FSR 3.1 不支持手动帧率，整行隐藏</summary>
+    public Microsoft.UI.Xaml.Visibility TargetFpsRowVis =>
+        string.IsNullOrEmpty(IfModel) || IfMultiplierLocked || IsFsrIfModel
+            ? Microsoft.UI.Xaml.Visibility.Collapsed
+            : Microsoft.UI.Xaml.Visibility.Visible;
 
     /// <summary>实际补帧比例：填了目标帧率就用 目标/源（可为小数），否则用整数倍率</summary>
     public double EffectiveRatio
@@ -465,6 +518,9 @@ public partial class MainViewModel : ObservableObject
     /// <summary>补帧模型（当前「种类」下的某个版本，取值见 VfiCatalog）</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IfSceneText))]
+    [NotifyPropertyChangedFor(nameof(CanStart))]
+    [NotifyPropertyChangedFor(nameof(CanStartReason))]
+    [NotifyPropertyChangedFor(nameof(StartBlockReasonVis))]
     private string _ifModel = "";
 
     // ===================== 音频设置 =====================
@@ -556,6 +612,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(TurboBlockVis))]
     [NotifyPropertyChangedFor(nameof(ThreadsEditable))]
+    [NotifyPropertyChangedFor(nameof(SrThreadsEnabled))]
+    [NotifyPropertyChangedFor(nameof(IfThreadsEnabled))]
     [NotifyPropertyChangedFor(nameof(ThreadHintText))]
     [NotifyPropertyChangedFor(nameof(TurboSegmentsVis))]
     private bool _turboMode;
@@ -698,15 +756,15 @@ public partial class MainViewModel : ObservableObject
 
     /// <summary>主管线 HDR 参数里的「AI 强度」只在 AI 路径出现</summary>
     public Microsoft.UI.Xaml.Visibility HdrAiStrengthVis
-        => SdrToHdr && HdrAiPath ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        => SdrToHdr && (HdrAiPath || App.IsDeveloperOrTestMode) ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     /// <summary>主管线 HDR 参数里的「饱和度 / 对比度」只在 NVEncC 路径出现</summary>
     public Microsoft.UI.Xaml.Visibility HdrNvEncVis
-        => SdrToHdr && !HdrAiPath ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        => SdrToHdr && (!HdrAiPath || App.IsDeveloperOrTestMode) ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     /// <summary>单文件视频 HDR 的「AI 强度」</summary>
     public Microsoft.UI.Xaml.Visibility SfHdrAiVis
-        => SfIsVideoHdr && HdrAiPath ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        => SfIsVideoHdr && (HdrAiPath || App.IsDeveloperOrTestMode) ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
 
     // ===================== 运行状态 =====================
     [ObservableProperty]
@@ -746,6 +804,13 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private bool _useGpuAcceleration = true;
 
+    /// <summary>使用 TensorRT 加速 PyTorch 轨补帧（vfi_driver --tensorrt；仅 NVIDIA 可用，首次编译较慢）</summary>
+    [ObservableProperty]
+    private bool _useTensorRt;
+
+    public string TensorRtHint =>
+        "开启后会在流水线第一步用 torch-tensorrt 编译模型；缺少 python-torch / torch-tensorrt 时启动自检不通过；编译失败会直接停止本次处理（不回退普通推理）。";
+
     /// <summary>使用 CPU 处理所有模型（超分/补帧 NCNN -g -1），速度慢</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CrashUhdOptionVis))]
@@ -757,6 +822,10 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanStartReason))]
     [NotifyPropertyChangedFor(nameof(StartBlockReasonVis))]
     private bool _sceneGuardEnabled;
+
+    /// <summary>倒转超分/补帧流水线：开启后先补帧后超分（仅超分与补帧都走帧级处理时生效）</summary>
+    [ObservableProperty]
+    private bool _reverseSrIfOrder;
 
     /// <summary>勾选=处理完成后不生成 HTML 配置文件(报告)（反相存入配置 ReportEnabled，与向导第4/5步同一开关）</summary>
     [ObservableProperty]
@@ -836,6 +905,43 @@ public partial class MainViewModel : ObservableObject
         _settings.Save(_app, _pathConfig);
     }
 
+    partial void OnUseTensorRtChanged(bool value)
+    {
+        _app.UseTensorRt = value;
+        _settings.Save(_app, _pathConfig);
+        _logger.Info(value
+            ? "已开启 TensorRT 加速：仅保留 PyTorch 轨补帧；模型编译失败会直接停止"
+            : "已关闭 TensorRT 加速：PyTorch 轨补帧使用普通推理");
+        // 开启 TensorRT：先恢复初始状态（关掉超分/涡轮），再禁用这两个选项
+        if (value)
+        {
+            SuperResolution = false;
+            TurboMode = false;
+            // 开启后默认不预选补帧/超分的种类与模型：可加速的只有 PyTorch 轨，先让用户自己选
+            IfEngineIndex = -1;
+            IfModel = "";
+            SrEngineIndex = -1;
+            SrModel = "";
+        }
+        else
+        {
+            // 关闭 TensorRT：种类/算法按配置里的默认模型恢复，模型由重建下拉框时选中
+            if (IfEngineIndex < 0)
+                IfEngineIndex = VfiCatalog.FamilyIndexOf(_app.DefaultIfModel);
+            if (SrEngineIndex < 0)
+            {
+                SrEngineIndex = SrCatalog.FamilyIndexOf(_app.DefaultSrModel);
+                SrModel = _app.DefaultSrModel;
+            }
+        }
+        OnPropertyChanged(nameof(SrEnabledByTensorRt));
+        OnPropertyChanged(nameof(SrPanelOpacity));
+        OnPropertyChanged(nameof(TurboEnabled));
+        OnPropertyChanged(nameof(TurboPanelOpacity));
+        OnPropertyChanged(nameof(IfEngines));
+        RefreshSrModels();
+    }
+
     partial void OnUseCpuProcessingChanged(bool value)
     {
         _app.UseCpuProcessing = value;
@@ -847,6 +953,7 @@ public partial class MainViewModel : ObservableObject
             UseSafeFrameRate = false;
             LowerQualityForVram = false;
             UseGpuAcceleration = false;
+            UseTensorRt = false;
             // 音频超分的 FP16 权重包只能在 GPU 上跑：主管线与单文件都拉回 FP32
             if (string.Equals(AudioSrPrecision, "fp16", StringComparison.OrdinalIgnoreCase)) AudioSrPrecision = "fp32";
             if (string.Equals(SfAudioPrecision, "fp16", StringComparison.OrdinalIgnoreCase)) SfAudioPrecision = "fp32";
@@ -860,6 +967,15 @@ public partial class MainViewModel : ObservableObject
         _logger.Info(value
             ? "已开启转场保护：补帧前用 PySceneDetect 检测镜头切换，转场处不插值"
             : "已关闭转场保护：转场帧照常插值（可能出现跨镜头鬼影）");
+    }
+
+    partial void OnReverseSrIfOrderChanged(bool value)
+    {
+        _app.ReverseSrIfOrder = value;
+        _settings.Save(_app, _pathConfig);
+        _logger.Info(value
+            ? "已开启倒转流水线：先补帧后超分（补帧在原分辨率跑，超分在补帧产物上跑）"
+            : "已关闭倒转流水线：恢复先超分后补帧");
     }
 
     partial void OnNoReportChanged(bool value)
@@ -932,16 +1048,39 @@ public partial class MainViewModel : ObservableObject
     /// <summary>「流水线 GPU」下拉项：自动 + 系统枚举到的每块显卡（带显卡名字）</summary>
     public IReadOnlyList<string> PipelineGpuOptions { get; }
 
-    /// <summary>滑块绑定用 double 代理（WinUI Slider.Value 是 double，x:Bind 不能直接绑 int）</summary>
-    public double SrDecodeThreadsSlide { get => SrDecodeThreads; set => SrDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
-    public double SrEncodeThreadsSlide { get => SrEncodeThreads; set => SrEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
-    public double IfDecodeThreadsSlide { get => IfDecodeThreads; set => IfDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
-    public double IfEncodeThreadsSlide { get => IfEncodeThreads; set => IfEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); }
+    /// <summary>滑块绑定用 double 代理（WinUI Slider.Value 是 double，x:Bind 不能直接绑 int）。
+    /// 模型不支持线程参数时返回 0，与数值文本的「0」保持一致（同时 Minimum 会切到 0）；
+    /// 此时 setter 直接忽略写回，避免把用户原来的线程数改成 0/1。</summary>
+    public double SrDecodeThreadsSlide { get => SrUsesExternalEngine ? 0 : SrDecodeThreads; set { if (!SrUsesExternalEngine) SrDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
+    public double SrEncodeThreadsSlide { get => SrUsesExternalEngine ? 0 : SrEncodeThreads; set { if (!SrUsesExternalEngine) SrEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
+    public double IfDecodeThreadsSlide { get => IfUsesExternalEngine ? 0 : IfDecodeThreads; set { if (!IfUsesExternalEngine) IfDecodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
+    public double IfEncodeThreadsSlide { get => IfUsesExternalEngine ? 0 : IfEncodeThreads; set { if (!IfUsesExternalEngine) IfEncodeThreads = Math.Clamp((int)Math.Round(value), 1, 32); } }
 
-    public string SrDecodeText => SrDecodeThreads.ToString();
-    public string SrEncodeText => SrEncodeThreads.ToString();
-    public string IfDecodeText => IfDecodeThreads.ToString();
-    public string IfEncodeText => IfEncodeThreads.ToString();
+    /// <summary>滑块最小值：不支持线程参数时为 0，让滑块停在最左端与数值 0 对齐</summary>
+    public double SrThreadsSliderMin => SrUsesExternalEngine ? 0 : 1;
+    public double IfThreadsSliderMin => IfUsesExternalEngine ? 0 : 1;
+
+    /// <summary>当前超分模型是否走外部工具（FSR / DLSS），这类模型不用 NCNN 的 -j 线程参数</summary>
+    public bool SrUsesExternalEngine => SrCatalog.IsFsr(SrModel) || SrCatalog.IsDlss(SrModel);
+
+    /// <summary>当前补帧模型是否走外部工具（FSR / DLSS），不用 NCNN / PyTorch 的线程参数</summary>
+    public bool IfUsesExternalEngine => VfiCatalog.IsFsrModel(IfModel) || VfiCatalog.IsDlssModel(IfModel);
+
+    /// <summary>超分线程滑块是否可用：涡轮锁定时不可用；FSR / DLSS 不支持线程参数时整组禁用</summary>
+    public bool SrThreadsEnabled => ThreadsEditable && !SrUsesExternalEngine;
+
+    /// <summary>补帧线程滑块是否可用：涡轮锁定时不可用；FSR / DLSS 不支持线程参数时整组禁用</summary>
+    public bool IfThreadsEnabled => ThreadsEditable && !IfUsesExternalEngine;
+
+    /// <summary>线程数值显示：模型不支持线程参数时显示 0（滑块同时禁用）</summary>
+    public string SrDecodeText => SrUsesExternalEngine ? "0" : SrDecodeThreads.ToString();
+    public string SrEncodeText => SrUsesExternalEngine ? "0" : SrEncodeThreads.ToString();
+    public string IfDecodeText => IfUsesExternalEngine ? "0" : IfDecodeThreads.ToString();
+    public string IfEncodeText => IfUsesExternalEngine ? "0" : IfEncodeThreads.ToString();
+
+    /// <summary>不支持线程参数时整行变灰，让「已禁用」更明显</summary>
+    public double SrThreadsOpacity => SrUsesExternalEngine ? 0.4 : 1.0;
+    public double IfThreadsOpacity => IfUsesExternalEngine ? 0.4 : 1.0;
 
     private bool _threadAutoLink;
 
@@ -1248,23 +1387,19 @@ public partial class MainViewModel : ObservableObject
     {
         get
         {
+            if (App.IsDeveloperOrTestMode)
+                return "使 FFmpeg 尝试 GPU 加速（拆帧解码 -hwaccel；合并帧使用所选后端，失败回退 CPU）";
             var gpu = Gpu;
             var (name, detail) = gpu.IsAmd
                 ? ("AMD AMF", "合并帧优先使用 AMF 硬件编码")
                 : gpu.IsNvidia
                     ? ("NVEncC", "合并帧优先使用 NVENC 硬件编码")
-                    : IsIntel(gpu.Name)
+                    : gpu.IsIntel
                         ? ("QSV", "合并帧优先使用 QSV 硬件编码")
-                        : ("GPU", "合并帧优先使用本机可用硬件编码器");
+                        : ("GPU", "未识别显卡厂商，合并帧使用 CPU 编码");
             return $"使FFmpeg尝试使用{name}硬件加速 (拆帧解码 -hwaccel / {detail}；失败自动回退 CPU)";
         }
     }
-
-    private static bool IsIntel(string gpuName) =>
-        gpuName.Contains("Intel", StringComparison.OrdinalIgnoreCase) ||
-        gpuName.Contains("Arc", StringComparison.OrdinalIgnoreCase) ||
-        gpuName.Contains("UHD Graphics", StringComparison.OrdinalIgnoreCase) ||
-        gpuName.Contains("Iris", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>切换界面显示的显卡来源：遥控时灌入远端显卡，断开时传 null 恢复本机显卡。
     /// 显存状态条与警告文本都由 Gpu 推导，换完必须重算，否则会出现「本机 6G 卡却按远端的提示」这类错判。</summary>
@@ -1327,6 +1462,8 @@ public partial class MainViewModel : ObservableObject
                 return $"目标 {TargetFps:0.##} fps ≈ {EffectiveRatio:0.###}×（共 {ExpectedIfFrames} 帧，源 {Video.FrameRate:0.##} fps）";
             if (TargetFps > 0 && IfMultiplierLocked)
                 return $"该模型仅支持 ×2（{Video.FrameRate * 2:0.00} fps），已忽略目标帧率 {TargetFps:0.##}";
+            if (TargetFps > 0 && IsFsrIfModel)
+                return $"FSR 3.1 只支持 ×2/×4（{Video.FrameRate * IfMultiplier:0.00} fps），已忽略目标帧率 {TargetFps:0.##}";
             return $"{Video.FrameRate * IfMultiplier:0.00} fps（×{IfMultiplier}，共 {ExpectedIfFrames} 帧）";
         }
     }
@@ -1389,6 +1526,7 @@ public partial class MainViewModel : ObservableObject
             && !string.IsNullOrWhiteSpace(OutputRoot)
             && !string.IsNullOrWhiteSpace(TempRoot)
             && SceneGuardToolsReady
+            && (!Interpolation || !string.IsNullOrEmpty(IfModel))
             && (HasExternalFrames || (Video is not null && Video.IsValid && File.Exists(InputVideo))));
 
     /// <summary>开启转场保护且勾选补帧时，必须已有 scene_detect.py 与 python-torch，否则不允许开始</summary>
@@ -1402,6 +1540,8 @@ public partial class MainViewModel : ObservableObject
             // 遥控远端时，能否开始由远端决定
             if (LuminolEngine.RemoteControl.RemoteSession.IsActive) return LuminolEngine.RemoteControl.RemoteSession.Current!.CanStartReason;
             if (IsProcessing) return "";
+            // 开启 TensorRT 后默认不预选补帧模型：未选模型不允许开始
+            if (Interpolation && string.IsNullOrEmpty(IfModel)) return "补帧已勾选，请先选择补帧模型";
             if (string.IsNullOrWhiteSpace(TempRoot)) return "请先选择临时目录";
             if (string.IsNullOrWhiteSpace(OutputRoot)) return "请先选择输出目录";
             if (!SceneGuardToolsReady)
@@ -1739,6 +1879,7 @@ public partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(SfAudioRowVis))]
     [NotifyPropertyChangedFor(nameof(SfHdrRowVis))]
     [NotifyPropertyChangedFor(nameof(SfHdrAiVis))]
+    [NotifyPropertyChangedFor(nameof(SfHdrNvVis))]
     [NotifyPropertyChangedFor(nameof(SfStartButtonText))]
     [NotifyPropertyChangedFor(nameof(CanStartSingle))]
     private int _sfKindIndex;
@@ -1770,7 +1911,21 @@ public partial class MainViewModel : ObservableObject
     partial void OnSfAudioPrecisionChanged(string value)
     {
         var canonical = string.Equals(value, "fp32", StringComparison.OrdinalIgnoreCase) ? "fp32" : "fp16";
-        if (!string.Equals(canonical, value, StringComparison.Ordinal)) SfAudioPrecision = canonical;
+        if (!string.Equals(canonical, value, StringComparison.Ordinal)) { SfAudioPrecision = canonical; return; }
+        _app.SfAudioPrecision = canonical;
+        _settings.Save(_app, _pathConfig);
+    }
+
+    partial void OnSfKindIndexChanged(int value)
+    {
+        _app.SfKindIndex = Math.Clamp(value, 0, 3);
+        _settings.Save(_app, _pathConfig);
+    }
+
+    partial void OnSfImageModelChanged(string value)
+    {
+        _app.SfImageModel = value ?? "";
+        _settings.Save(_app, _pathConfig);
     }
 
     /// <summary>单文件任务状态文案（显示在卡片里；详细输出在「进行中」页日志）</summary>
@@ -1886,6 +2041,8 @@ public partial class MainViewModel : ObservableObject
         SfImageModels.Clear();
         for (var i = 0; i < SrCatalog.Families.Count; i++)
         {
+            // NGX VSR 是视频级处理，不能作为单张图片的逐帧引擎。
+            if (SrCatalog.IsDlssFamily(i)) continue;
             foreach (var m in SrCatalog.ModelsFor(i, SfImageScale))
             {
                 var exe = SrCommandBuilder.ExeFor(Tools, m);
@@ -1897,7 +2054,12 @@ public partial class MainViewModel : ObservableObject
         else SfImageModel = SfImageModels.Count > 0 ? SfImageModels[0] : "";
     }
 
-    partial void OnSfImageScaleChanged(int value) => RefreshSfImageModels();
+    partial void OnSfImageScaleChanged(int value)
+    {
+        _app.SfImageScale = Math.Clamp(value, 2, 4);
+        _settings.Save(_app, _pathConfig);
+        RefreshSfImageModels();
+    }
 
     /// <summary>开始单文件超分：图片走 Real-ESRGAN，音频走 AudioSR</summary>
     public async Task StartSingleFileAsync()
@@ -2285,7 +2447,7 @@ public partial class MainViewModel : ObservableObject
             _interpolation = false; OnPropertyChanged(nameof(Interpolation));
             _mergeVideo = false; OnPropertyChanged(nameof(MergeVideo));
             _mergeAudio = false; OnPropertyChanged(nameof(MergeAudio));
-            _sdrToHdr = false; OnPropertyChanged(nameof(SdrToHdr));
+            SdrToHdr = false;
         }
         UpdateWarnings();
         PersistStepFlags();
@@ -2331,24 +2493,83 @@ public partial class MainViewModel : ObservableObject
     {
         // v2/v3 老模型仅支持 2 倍补帧：锁定倍率并强制 x2；模型即时保存到配置
         RefreshIfMultiplierLock(value);
-        _app.DefaultIfModel = value;
+        // FSR 3.1 会限制倍率档位并禁用目标帧率：相关派生属性一起刷新
+        OnPropertyChanged(nameof(IsFsrIfModel));
+        OnPropertyChanged(nameof(IfMultiplierOptions));
+        // 选了 DLSS（整段视频级处理）→ 涡轮无法并行：自动关闭并禁用
+        if (DlssSelected && TurboMode) TurboMode = false;
+        OnPropertyChanged(nameof(DlssSelected));
+        OnPropertyChanged(nameof(TurboEnabled));
+        OnPropertyChanged(nameof(TurboPanelOpacity));
+        // FSR / DLSS 走外部工具，不用线程参数：数值显示 0 并禁用滑块
+        OnPropertyChanged(nameof(IfUsesExternalEngine));
+        OnPropertyChanged(nameof(IfThreadsEnabled));
+        OnPropertyChanged(nameof(IfDecodeText));
+        OnPropertyChanged(nameof(IfEncodeText));
+        OnPropertyChanged(nameof(IfThreadsOpacity));
+        OnPropertyChanged(nameof(IfThreadsSliderMin));
+        OnPropertyChanged(nameof(IfDecodeThreadsSlide));
+        OnPropertyChanged(nameof(IfEncodeThreadsSlide));
+        OnPropertyChanged(nameof(TargetFpsActive));
+        OnPropertyChanged(nameof(TargetFpsEnabled));
+        OnPropertyChanged(nameof(TargetFpsRowVis));
+        OnPropertyChanged(nameof(IfMultiplierEnabled));
+        OnPropertyChanged(nameof(TargetFpsText));
+        OnPropertyChanged(nameof(EffectiveRatio));
+        OnPropertyChanged(nameof(EffectiveOutFps));
+        OnPropertyChanged(nameof(ExpectedIfFrames));
+        OnPropertyChanged(nameof(FinalOutputName));
+        // 开启 TensorRT 后会把模型清空等用户重选，别把空值覆盖掉配置里的默认模型
+        if (!string.IsNullOrEmpty(value)) _app.DefaultIfModel = value;
         _settings.Save(_app, _pathConfig);
         UpdateWarnings();
     }
 
-    /// <summary>v2/v3 老模型仅支持 2 倍补帧：锁定倍率并强制 x2（显式调用，不依赖属性通知时序）</summary>
+    /// <summary>仅支持 ×2 的补帧模型（v2/v3 老模型）：锁定倍率并强制 x2；
+    /// FSR 3.1 只允许 ×2/×4，不锁倍率但把其他档位纠正回 2（显式调用，不依赖属性通知时序）</summary>
     public void RefreshIfMultiplierLock(string model)
     {
         var oldModel = model.StartsWith("rife-v", StringComparison.OrdinalIgnoreCase)
             && !model.StartsWith("rife-v4", StringComparison.OrdinalIgnoreCase);
         IfMultiplierLocked = oldModel;
-        if (oldModel && IfMultiplier != 2) IfMultiplier = 2;
+        if (oldModel)
+        {
+            if (IfMultiplier != 2) IfMultiplier = 2;
+            if (TargetFps > 0) TargetFps = 0;   // 目标帧率输入行已隐藏，清掉旧值避免留下"已忽略"提示
+            return;
+        }
+        // FSR 3.1 Frame Generation 原生只有 2x；4x 由两次 2x 串联得到，3x/5x 不支持
+        if (VfiCatalog.IsFsrModel(model))
+        {
+            if (IfMultiplier != 2 && IfMultiplier != 4) IfMultiplier = 2;
+            if (TargetFps > 0) TargetFps = 0;   // 同上：FSR 不支持目标帧率
+        }
+        else if (string.IsNullOrEmpty(model) && TargetFps > 0)
+        {
+            TargetFps = 0;                       // 未选模型（如开启 TensorRT 后）也不保留手动帧率
+        }
     }
 
     partial void OnSrModelChanged(string value)
     {
-        _app.DefaultSrModel = value;
+        // 开启 TensorRT 后会把模型清空等用户重选，别把空值覆盖掉配置里的默认模型
+        if (!string.IsNullOrEmpty(value)) _app.DefaultSrModel = value;
         _settings.Save(_app, _pathConfig);
+
+        // 选了 DLSS（整段视频级处理）→ 涡轮无法并行：自动关闭并禁用
+        if (DlssSelected && TurboMode) TurboMode = false;
+        OnPropertyChanged(nameof(DlssSelected));
+        OnPropertyChanged(nameof(TurboEnabled));
+        OnPropertyChanged(nameof(TurboPanelOpacity));
+        // FSR / DLSS 走外部工具，不用 NCNN 线程参数：数值显示 0 并禁用滑块
+        OnPropertyChanged(nameof(SrUsesExternalEngine));
+        OnPropertyChanged(nameof(SrThreadsEnabled));
+        OnPropertyChanged(nameof(SrDecodeText));
+        OnPropertyChanged(nameof(SrEncodeText));
+        OnPropertyChanged(nameof(SrThreadsOpacity));
+        OnPropertyChanged(nameof(SrThreadsSliderMin));
+        OnPropertyChanged(nameof(SrDecodeThreadsSlide));
+        OnPropertyChanged(nameof(SrEncodeThreadsSlide));
 
         // 单倍率模型的权重自带倍率（Real-ESRGAN / waifu2x / RealSR / SRMD 都是"一个模型对应一个倍率"）：
         // 模型变了就把倍率同步过去。否则从 ×3/×4 切到 waifu2x（只有 ×2）时，倍率框和「输出分辨率」
@@ -2400,13 +2621,9 @@ public partial class MainViewModel : ObservableObject
         {
             _logger.Warn($"当前显卡 {Gpu.Name} 不支持 NVEncC 的 SDR→HDR，且未安装 AI HDR 模型，HDR 选项将被忽略");
         }
-        else if (value && !Gpu.SupportsHdr)
+        else if (value)
         {
-            _logger.Info($"当前显卡 {Gpu.Name} 非 RTX：SDR→HDR 将使用 AI 模型（HDRTVNet++）重建");
-        }
-        else if (value && !Tools.NvEncExists)
-        {
-            _logger.Warn("NVEncC64 未安装，HDR 转换无法执行，将仅输出 SDR");
+            _logger.Info(HdrRouteText);
         }
         OnPropertyChanged(nameof(HdrAiStrengthVis));
         OnPropertyChanged(nameof(HdrNvEncVis));
@@ -2480,6 +2697,12 @@ public partial class MainViewModel : ObservableObject
         SrModels.Clear();
         foreach (var m in SrCatalog.ModelsFor(SrEngineIndex, SrScale))
         {
+            // 测试模式列出所有 DLSS 档位，实际执行仍需要 NVEncC。
+            if (SrCatalog.IsDlss(m))
+            {
+                SrModels.Add(m);
+                continue;
+            }
             var exe = SrCommandBuilder.ExeFor(Tools, m);
             if (!string.IsNullOrEmpty(exe) && File.Exists(exe)) SrModels.Add(m);
         }
@@ -2499,7 +2722,7 @@ public partial class MainViewModel : ObservableObject
     private int _ifEngineIndex;
 
     /// <summary>补帧种类名称（UI「种类」下拉框用）</summary>
-    public IReadOnlyList<string> IfEngines => VfiCatalog.FamilyLabels;
+    public IReadOnlyList<string> IfEngines => UseTensorRt ? VfiCatalog.TensorRtFamilyLabels : VfiCatalog.FamilyLabels;
 
     /// <summary>当前种类的整体说明（面板右下角兜底文案）</summary>
     public string IfFamilyScene => VfiCatalog.At(IfEngineIndex)?.Scene ?? "";
@@ -2529,14 +2752,31 @@ public partial class MainViewModel : ObservableObject
             return preferred.Concat(rest).ToList();
         }
         var family = VfiCatalog.At(IfEngineIndex);
-        return family is null ? Array.Empty<string>() : family.Variants.Select(v => v.Name).ToList();
+        if (family is null) return Array.Empty<string>();
+        // 开启 TensorRT 时只保留支持加速的种类（PyTorch 轨补帧）
+        if (UseTensorRt && !family.SupportsTensorRt) return Array.Empty<string>();
+
+        var variants = family.Variants;
+        // FSR 3.1 族：工具没部署时不列出（A/N/Intel 通用，不看显卡代际）
+        if (variants.Any(v => v.IsFsr) && !File.Exists(Tools.Fsr3UpscalerExe))
+            return Array.Empty<string>();
+        return variants.Select(v => v.Name).ToList();
     }
 
     /// <summary>PyTorch 轨补帧工具是否就绪（python-torch + vfi_driver.py；不看显卡）</summary>
     public bool VfiTorchToolsReady => Tools.VfiTorchReady;
 
     /// <summary>PyTorch 轨补帧能否真正使用：工具就绪 + 必须是 NVIDIA 显卡（依赖 cupy/CUDA）</summary>
-    public bool VfiTorchUsable => Tools.VfiTorchReady && _gpu?.IsNvidia == true;
+    public bool VfiTorchUsable => Tools.VfiTorchReady && (App.IsDeveloperOrTestMode || _gpu?.IsNvidia == true);
+
+    /// <summary>DLSS 超分 / DLSS 补帧能否使用：当前为 UI 预览临时放开，只要求 NVEncC 已部署。
+    /// 正式限制应恢复为「NVIDIA RTX（NGX）」，见 DlssAvailable 的原始条件。
+    /// 启动参数 --force-dlss 仍保留，用于强制走 DLSS 命令做失败路径测试。</summary>
+    public bool DlssAvailable => App.IsDeveloperOrTestMode && Tools.NvEncExists;
+
+    public string DlssHint => DlssAvailable
+        ? "DLSS 走 NVEncC 的 NGX VSR / NVOF FRUC（视频级处理）。代际支持：DLSS 3 需 RTX 20+，DLSS 4 需 RTX 40+，DLSS 5 需 RTX 50+。测试模式可选择全部档位。"
+        : "DLSS 超分/补帧需要 NVEncC（Tools\\NVEncC-7）；缺少时无法使用。";
 
     /// <summary>配置里的默认补帧模型（NCNN 引擎优先选中它）</summary>
     public string DefaultIfModel => _app.DefaultIfModel;
@@ -2820,6 +3060,7 @@ public partial class MainViewModel : ObservableObject
             IfModel = IfModel,
             IfDriverKey = VfiCatalog.DriverKey(IfModel),
             IfMultiplier = IfMultiplier,
+            PreferredHardwareEncoder = EffectiveHardwareEncoder,
             // HDR 参数（滑块 0-200，NVEncC 最高 200）
             HdrSaturation = Math.Clamp(HdrSaturation, 0, 200),
             HdrContrast = Math.Clamp(HdrContrast, 0, 200),

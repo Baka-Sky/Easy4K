@@ -146,8 +146,10 @@ public partial class MainViewModel
                         SrScale = c.SrScale,
                         IfModel = c.IfModel ?? "",
                         IfMultiplier = c.IfMultiplier,
-                        HdrSaturation = 200,
-                        HdrContrast = 200,
+                        PreferredHardwareEncoder = EffectiveHardwareEncoder,
+                        HdrSaturation = Math.Clamp(HdrSaturation, 0, 200),
+                        HdrContrast = Math.Clamp(HdrContrast, 0, 200),
+                        HdrAiStrength = Math.Clamp(HdrAiStrength, 50, 150),
                         Gpu = _env.Gpu,
                         Settings = new AppSettings
                         {

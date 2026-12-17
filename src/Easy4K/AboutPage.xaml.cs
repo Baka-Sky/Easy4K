@@ -19,6 +19,59 @@ public sealed partial class AboutPage : Page
     /// 两张图解码完成顺序不定，不加序号会被旧结果覆盖 → 黑白图片偶发反色。</summary>
     private int _logoRequest;
 
+    private long _lastLogoClick;
+    private int _logoClickCount;
+    private bool _modeDialogOpen;
+
+    private async void OnLogoClick(object sender, RoutedEventArgs e)
+    {
+        if (_modeDialogOpen) return;
+        var now = Environment.TickCount64;
+        if (now - _lastLogoClick > 1000) _logoClickCount = 0;
+        _lastLogoClick = now;
+        if (++_logoClickCount < 5) return;
+        _logoClickCount = 0;
+        _modeDialogOpen = true;
+        try
+        {
+            if (App.IsDeveloperBuild)
+            {
+                await App.MainWindow.ShowInfoDialogAsync("你已处于完全开发模式",
+                    "当前运行的是开发版本：DLSS 超分/补帧已显示，显卡厂商功能限制已解除，"
+                    + "左下角调试信息与右上角控件名称也会始终显示，无需再开启测试模式。");
+                return;
+            }
+            if (App.IsDeveloperOrTestMode)
+            {
+                await App.MainWindow.ShowInfoDialogAsync("测试模式已开启",
+                    "DLSS 超分/补帧、显卡厂商功能限制解除、左下角调试日志与右上角控件名称均已开启，"
+                    + "下次启动时仍会保留。");
+                return;
+            }
+            if (!await App.MainWindow.ShowChoiceDialogAsync("你正在尝试开启测试模式",
+                "开启测试模式后，当前发行版本将获得与开发版本相近的能力：\n\n"
+                + "· 显示 DLSS 超分与 DLSS 补帧\n"
+                + "· 解除按显卡厂商的功能限制\n"
+                + "· 显示左下角调试日志与右上角控件名称\n\n"
+                + "调试日志开启后将无法单独关闭；此设置会保留到下次启动。\n\n"
+                + "确定要开启测试模式吗？",
+                "开启测试模式", "取消")) return;
+
+            if (!App.TryEnableTestMode())
+            {
+                await App.MainWindow.ShowInfoDialogAsync("未能启用测试模式",
+                    "无法保存设置，请检查配置目录的写入权限后重试。");
+                return;
+            }
+            App.MainWindow?.ShowNotice("测试模式已开启",
+                "DLSS 超分/补帧与全部调试信息已解锁，显卡厂商限制已解除，设置已保存。");
+        }
+        finally
+        {
+            _modeDialogOpen = false;
+        }
+    }
+
     public AboutPage()
     {
         InitializeComponent();

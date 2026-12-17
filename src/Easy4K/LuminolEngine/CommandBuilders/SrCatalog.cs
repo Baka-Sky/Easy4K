@@ -17,10 +17,17 @@ public static class SrCatalog
         IReadOnlyList<int> Scales,
         string ArgsTemplate,
         string Scene,
-        int Stars)
+        int Stars,
+        int MinSeries = 0)
     {
         /// <summary>该模型是否支持指定倍率</summary>
         public bool Supports(int scale) => Scales.Contains(scale);
+
+        /// <summary>该模型要求的最低 RTX 系列（0 = 无要求；20/40/50 分别对应 RTX 20/40/50）</summary>
+        public bool SupportsGpu(int series) => MinSeries <= 0 || series <= 0 || series >= MinSeries;
+
+        /// <summary>是否支持 TensorRT 加速（超分目前没有任何 TensorRT 模型）</summary>
+        public bool SupportsTensorRt => false;
     }
 
     /// <summary>一个超分算法（「种类」下拉框里的一项 = 一个引擎）</summary>
@@ -32,7 +39,7 @@ public static class SrCatalog
         IReadOnlyList<Variant> Variants);
 
     /// <summary>算法顺序即 UI 顺序：最通用的 Real-ESRGAN 打头，其后按「动漫 → 实拍 → 轻量」排列</summary>
-    public static IReadOnlyList<Family> Families { get; } = new Family[]
+    private static readonly Family[] AllFamilies = new Family[]
     {
         new("Real-ESRGAN（ncnn，动漫/实拍通用）", "esrgan",
             "动漫与实拍通吃 · 速度最快 · 最稳的默认选择",
@@ -48,7 +55,17 @@ public static class SrCatalog
                 new("realesrgan-x4plus", new[] { 4 }, "-n realesrgan-x4plus -s 4",
                     "实拍 4x，纹理保守、不易出鬼影", 3),
                 new("realesrgan-x4plus-anime", new[] { 4 }, "-n realesrgan-x4plus-anime -s 4",
+
                     "动漫 4x，色块更纯净", 3),
+            }),
+
+        new("FSR（DX12，动漫/实拍通用）", "fsr3",
+            "A/N/Intel 通用 · 速度优先 · 离线视频无运动矢量，实际是空域放大；画质请用 AI 超分",
+            2,
+            new Variant[]
+            {
+                new("FSR 3.1", new[] { 2, 3, 4 }, "fsr3",
+                    "跨显卡通用，2x/3x/4x 可选；速度优先，画质一般", 2),
             }),
 
         new("Real-CUGAN（ncnn，动漫）", "cugan",
@@ -119,10 +136,41 @@ public static class SrCatalog
                 new("waifu2x-photo", new[] { 2 }, "-m models-upconv_7_photo -n 1 -s {scale}",
                     "实拍向，速度最快", 3),
             }),
+
+        // FSR 3.1 超分：AMD FidelityFX 时域放大，DX12 后端，A/N/Intel 显卡通用。
+        // 离线逐帧没有运动矢量，工具侧用零 MV + 每帧 reset，等价空域放大（不会拖影）。
+
+        // DLSS 超分：不是逐帧 ncnn 模型，而是合并后用 NVEncC 的 NVIDIA NGX VSR 整段放大。
+        // NVEncC/NGX 本身不区分 DLSS 代数，这里把 3/4/5 映射为 VSR 质量档（2/3/4）：
+        // DLSS 3 = 速度优先、DLSS 4 = 均衡、DLSS 5 = 质量优先。
+        new("DLSS（NGX VSR，动漫/实拍通用）", "dlss",
+            "NVIDIA RTX 专用 · 合并后由 NVEncC NGX VSR 整段重建；A 卡 / 核显无法使用",
+            4,
+            new Variant[]
+            {
+                new("DLSS 3", new[] { 2, 3, 4 }, "dlss-vsr:2",
+                    "DLSS 3：VSR 质量档 2，速度优先；需要 RTX 20 及以上", 3, 20),
+                new("DLSS 4", new[] { 2, 3, 4 }, "dlss-vsr:3",
+                    "DLSS 4：VSR 质量档 3，速度与画质均衡；需要 RTX 40 及以上", 4, 40),
+                new("DLSS 5", new[] { 2, 3, 4 }, "dlss-vsr:4",
+                    "DLSS 5：VSR 质量档 4，质量优先；需要 RTX 50 及以上", 5, 50),
+            }),
     };
 
-    /// <summary>「种类」下拉框的显示文本</summary>
-    public static IReadOnlyList<string> FamilyLabels { get; } = Families.Select(f => f.Label).ToList();
+    private static readonly Family[] ReleaseFamilies = AllFamilies.Where(f => f.ExeKey != "dlss").ToArray();
+    public static IReadOnlyList<Family> Families => App.IsDeveloperOrTestMode ? AllFamilies : ReleaseFamilies;
+    public static IReadOnlyList<string> FamilyLabels => Families.Select(f => f.Label).ToArray();
+
+    /// <summary>旧版本保存的中文模型名 → 新的统一英文名（DLSS / FSR）。
+    /// 配置里残留旧名字时仍能对上模型，不会静默掉回默认。</summary>
+    public static string NormalizeName(string? modelName) => modelName switch
+    {
+        "DLSS 3 超分" or "dlss3-vsr" => "DLSS 3",
+        "DLSS 4 超分" or "dlss4-vsr" => "DLSS 4",
+        "DLSS 5 超分" or "dlss5-vsr" => "DLSS 5",
+        "FSR 3.1 超分" or "fsr31-upscale" => "FSR 3.1",
+        _ => modelName ?? "",
+    };
 
     /// <summary>按索引取算法；越界返回 null</summary>
     public static Family? At(int index) =>
@@ -131,8 +179,9 @@ public static class SrCatalog
     /// <summary>跨族按模型名反查（同时给出所属算法）；找不到返回 null</summary>
     public static (Family Family, Variant Variant)? Find(string? modelName)
     {
+        modelName = NormalizeName(modelName);
         if (string.IsNullOrEmpty(modelName)) return null;
-        foreach (var f in Families)
+        foreach (var f in AllFamilies)
         {
             var v = f.Variants.FirstOrDefault(x => x.Name == modelName);
             if (v is not null) return (f, v);
@@ -144,6 +193,7 @@ public static class SrCatalog
     /// 启动时用它把「算法」下拉框对齐到配置里保存的模型，避免算法显示 A 而模型是 B 引擎的。</summary>
     public static int FamilyIndexOf(string? modelName)
     {
+        modelName = NormalizeName(modelName);
         if (string.IsNullOrEmpty(modelName)) return 0;
         for (var i = 0; i < Families.Count; i++)
             if (Families[i].Variants.Any(v => v.Name == modelName)) return i;
@@ -167,4 +217,26 @@ public static class SrCatalog
 
     /// <summary>模型名 → 推荐星级；未知模型返回 0</summary>
     public static int StarsOf(string? modelName) => Find(modelName)?.Variant.Stars ?? 0;
+
+    /// <summary>该模型是否为 DLSS 超分（视频级 NGX VSR，不走逐帧 ncnn 阶段）</summary>
+    public static bool IsDlss(string? modelName) =>
+        Find(modelName)?.Family.ExeKey == "dlss";
+
+    /// <summary>该算法族是否为 DLSS（供 UI 在切换算法时做 NVIDIA 拦截）</summary>
+    public static bool IsDlssFamily(int index) => At(index)?.ExeKey == "dlss";
+
+    /// <summary>该模型是否为 FSR 3.1（逐帧 DX12 工具，任意显卡）</summary>
+    public static bool IsFsr(string? modelName) =>
+        Find(modelName)?.Family.ExeKey == "fsr3";
+
+    /// <summary>DLSS 超分模型 → NGX VSR 质量档（1~4）。ArgsTemplate 形如 dlss-vsr:3；
+    /// 未知或旧模型返回默认 4（质量优先）。</summary>
+    public static int DlssQuality(string? modelName)
+    {
+        var tpl = Find(modelName)?.Variant.ArgsTemplate ?? "";
+        var idx = tpl.LastIndexOf(':');
+        if (idx >= 0 && int.TryParse(tpl[(idx + 1)..], out var q))
+            return Math.Clamp(q, 1, 4);
+        return 4;
+    }
 }
