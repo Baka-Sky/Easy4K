@@ -1,0 +1,110 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Easy4K.Imagination.Views.ProgressPage">
+
+  <Grid Margin="16" RowDefinitions="Auto,Auto,*,320" RowSpacing="8">
+
+    <!-- 降级横幅 -->
+    <Border Grid.Row="0" CornerRadius="6" Background="#40FF6600" Padding="10,6" Margin="0,0,0,4"
+            IsVisible="{Binding Vm.IsDegraded}">
+      <TextBlock Text="{Binding Vm.DegradeNotice}" FontWeight="SemiBold" FontSize="12"
+                 Foreground="{DynamicResource WarnTextBrush}" />
+    </Border>
+
+    <!-- 总进度 -->
+    <StackPanel Grid.Row="1" Spacing="6">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <TextBlock Grid.Column="0" Text="{Binding Vm.ProgressDetail}" FontSize="16" FontWeight="SemiBold" />
+        <TextBlock Grid.Column="2" Text="{Binding Vm.ProgressText}" FontSize="16" FontWeight="Bold" HorizontalAlignment="Right" />
+      </Grid>
+      <ProgressBar Value="{Binding Vm.ProgressPercent}" Minimum="0" Maximum="100" Height="18" />
+      <TextBlock Text="{Binding Vm.EtaText}" FontSize="12" Opacity="0.75" />
+    </StackPanel>
+
+    <!-- 预览 -->
+    <Border Grid.Row="2" Classes="card">
+      <Grid RowDefinitions="Auto,*" RowSpacing="4">
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8">
+          <TextBlock Text="图片预览" FontSize="12" VerticalAlignment="Center" />
+          <ToggleSwitch IsChecked="{Binding Vm.ShowPreview, Mode=TwoWay}"
+                        IsEnabled="{Binding Vm.IsPreviewToggleEnabled}" FontSize="12" />
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+          <TextBlock x:Name="PreviewHint" Text="{Binding Vm.PreviewHintText}"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.4" FontSize="14" />
+
+          <Grid IsVisible="{Binding Vm.ShowPreview}">
+            <Grid x:Name="SinglePreviewHost">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="0" />
+                <ColumnDefinition Width="0" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+
+              <Grid x:Name="VerdictPane" Grid.Column="0" IsVisible="False"
+                    RowDefinitions="*,Auto">
+                <Image x:Name="VerdictImage" Grid.Row="0" Stretch="Uniform" />
+                <TextBlock x:Name="VerdictLabel" Grid.Row="1" Text="判决帧" HorizontalAlignment="Center"
+                           FontSize="12" Opacity="0.65" Margin="0,3,0,0" />
+              </Grid>
+
+              <Grid x:Name="ComparePane" Grid.Column="1" IsVisible="False" Margin="3,0,0,0"
+                    RowDefinitions="*,Auto">
+                <Image x:Name="CompareImage" Grid.Row="0" Stretch="Uniform" />
+                <TextBlock x:Name="CompareLabel" Grid.Row="1" Text="对比帧" HorizontalAlignment="Center"
+                           FontSize="12" Opacity="0.65" Margin="0,3,0,0" />
+              </Grid>
+
+              <Grid x:Name="MainPane" Grid.Column="2" Margin="3,0,0,0" RowDefinitions="*,Auto">
+                <Image x:Name="PreviewImage" Grid.Row="0" Stretch="Uniform" />
+                <TextBlock x:Name="PreviewCaption" Grid.Row="1" Text="筛选帧" HorizontalAlignment="Center"
+                           FontSize="12" Opacity="0.65" Margin="0,3,0,0" IsVisible="False" />
+              </Grid>
+            </Grid>
+
+            <Grid x:Name="PipelinePreviewHost" IsVisible="False" />
+          </Grid>
+        </Grid>
+      </Grid>
+    </Border>
+
+    <!-- 日志 + CPU/GPU -->
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+      <Border Grid.Column="0" Classes="card">
+        <Grid RowDefinitions="Auto,*">
+          <Grid Grid.Row="0" Margin="0,0,0,4" ColumnDefinitions="*,Auto,Auto">
+            <TextBlock Grid.Column="0" Text="命令输出" FontWeight="SemiBold" FontSize="13" />
+            <Button Grid.Column="1" Content="复制日志" Classes="glass" FontSize="11" Margin="0,0,8,0" Click="OnCopyLog" />
+            <Button Grid.Column="2" Content="清空" Classes="glass" FontSize="11" Click="OnClearLog" />
+          </Grid>
+          <TextBox x:Name="CommandLogBox" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+                   TextWrapping="Wrap" FontSize="11" Background="Transparent" BorderThickness="0"
+                   ScrollViewer.VerticalScrollBarVisibility="Auto" />
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="1" Classes="card">
+        <StackPanel Spacing="8" MinWidth="120" VerticalAlignment="Center">
+          <StackPanel Spacing="2">
+            <TextBlock Text="CPU" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="12" />
+            <ProgressBar Minimum="0" Maximum="100" Height="10" Value="{Binding Vm.CpuUsage}" Foreground="#FF4CAF50" />
+            <TextBlock Text="{Binding Vm.CpuUsageText}" HorizontalAlignment="Center" FontWeight="Bold" FontSize="14" />
+          </StackPanel>
+          <StackPanel Spacing="2">
+            <TextBlock Text="GPU" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="12" />
+            <ProgressBar Minimum="0" Maximum="100" Height="10" Value="{Binding Vm.GpuUsage}" Foreground="#FF2196F3" />
+            <TextBlock Text="{Binding Vm.GpuUsageText}" HorizontalAlignment="Center" FontWeight="Bold" FontSize="14" />
+          </StackPanel>
+
+          <Button x:Name="SelfTestSkipBtn" Content="跳过测试" FontSize="12"
+                  IsVisible="False" HorizontalAlignment="Stretch" Classes="glass" Click="OnSkipSelfTest" />
+          <Button Content="停止" HorizontalAlignment="Stretch" Classes="glass"
+                  IsEnabled="{Binding Vm.CanStop}" Click="OnStop" />
+          <Button x:Name="PauseBtn" Content="暂停" FontSize="12" HorizontalAlignment="Stretch"
+                  Classes="glass" IsEnabled="{Binding Vm.CanPause}" Click="OnPauseToggle" />
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</UserControl>
